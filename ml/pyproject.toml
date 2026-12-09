@@ -1,0 +1,69 @@
+[project]
+name = "gfc-ml"
+version = "0.1.0"
+description = "Layanan data sains GFC: memodelkan manusia (baterai, posisi, perjumpaan, respons), bukan gunung."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "chronos-forecasting>=3.0.0",
+    "grpcio>=1.86.0",
+    "lifelines>=0.30.3",
+    "networkx>=3.7",
+    "numba>=0.68.1",
+    "numpy>=2.5.5",
+    "protobuf>=7.36.2",
+    "pyproj>=3.8.0",
+    "ruptures>=1.1.10",
+    "scikit-learn>=1.9.1",
+    "shapely>=2.2.0",
+    "torch>=2.15.0",
+]
+
+[project.scripts]
+gfc-ml-server = "gfc_ml.server:main"
+
+[dependency-groups]
+dev = [
+    "grpcio-tools>=1.86.0",
+    "pip-audit>=2.10.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gfc_ml"]
+
+# PyTorch CPU-only: server posko tidak mengandalkan GPU, dan wheel CUDA
+# (beberapa GB) memperlambat setup & CI. Chronos-2 (120M parameter) cukup di CPU.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+# Stub gRPC hasil `just proto` (dibangkitkan, gitignored)
+extend-exclude = ["src/gfc"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "S", "RUF"]
+
+[tool.ruff.lint.isort]
+# `gfc` = paket stub gRPC hasil generate (ml/src/gfc), selalu first-party.
+known-first-party = ["gfc_ml", "gfc"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
