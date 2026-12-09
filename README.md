@@ -1,5 +1,137 @@
-﻿# GeoForceCare (GFC)
+# GeoForceCare (GFC)
 
-Infrastruktur kehadiran terpercaya untuk peringatan dini berbasis keterpaparan (*exposure-based early warning*): memetakan siapa berada di zona bahaya gunung api, bahkan saat sinyal seluler hilang.
+Infrastruktur kehadiran terpercaya untuk peringatan dini berbasis keterpaparan (*exposure-based early
+warning*): memetakan siapa berada di zona bahaya gunung api, bahkan saat sinyal seluler hilang.
 
-> **Penyangkalan Resmi:** Aplikasi ini bukan merupakan kanal peringatan resmi PVMBG. Status dan rekomendasi tingkat aktivitas gunung api ditampilkan apa adanya dari **MAGMA Indonesia, PVMBG** beserta waktu pembaruan datanya.
+> **Penyangkalan Resmi:** Aplikasi ini bukan merupakan kanal peringatan resmi PVMBG
+> (**Bukan kanal peringatan resmi PVMBG**). Status dan rekomendasi tingkat aktivitas gunung api
+> ditampilkan apa adanya dari **MAGMA Indonesia, PVMBG** beserta waktu pembaruan datanya.
+> GFC tidak memprakirakan, menafsirkan ulang, atau mengubah status gunung api, dan tidak
+> mengeluarkan perintah evakuasi (wewenang BPBD/pemda).
+
+Peserta **MAGMA API Hack 2026** (PVMBG / Badan Geologi). Status repo: **fondasi (9 Des 2026)** —
+lihat [Status](#status).
+
+## Masalah
+
+Korban di gunung api jatuh bukan karena peringatan tidak ada, tetapi karena peringatan resmi tidak
+berubah menjadi tindakan, dan tidak ada catatan pasti siapa yang berada di zona bahaya. Kasus acuan:
+erupsi Marapi 3 Desember 2023 — status Level II sejak 2011 dengan rekomendasi radius 3 km, jalur
+dibuka kembali Juli 2023, 75 pendaki di sekitar kawah, 23 meninggal, dan data korban simpang siur
+keesokan harinya.
+
+## Solusi
+
+"Menjadi sistem, bukan sistem untuk sistem." GFC adalah infrastruktur dengan empat lapisan —
+**Protokol**, **Akar kepercayaan**, **Ledger kehadiran**, **Mesin keterpaparan** — di atas jaringan
+mesh ponsel (BLE, *delay-tolerant networking*) tanpa hardware tambahan. Semua UI (pendaki, posko
+SAR/BPBD, booking) hanyalah klien dari ledger yang sama.
+
+Peran dalam kerangka Early Warnings for All (4 pilar):
+
+| Pilar | Peran |
+|---|---|
+| 1. Pengetahuan risiko | GFC: cek rute vs zona resmi saat booking; peta keterpaparan dinamis |
+| 2. Pemantauan & prakiraan | **PVMBG**: status & rekomendasi MAGMA dipakai apa adanya |
+| 3. Diseminasi | GFC: peringatan bertanda tangan menyebar lewat mesh ke jalur tanpa sinyal |
+| 4. Kesiapan respons | GFC: headcount seketika, siapa bergerak/diam → prioritas SAR |
+
+## Fitur
+
+| Fitur | Status |
+|---|---|
+| Protokol beacon 13 byte: pseudonim berotasi 15 menit, payload terenkripsi, MAC 40 bit | ✅ `crates/gfc-protocol` |
+| Rekaman observasi relay 27 byte + ID deterministik (unggahan idempoten) | ✅ `crates/gfc-protocol` |
+| Binding Android (UniFFI → Kotlin) untuk protokol | ✅ `crates/gfc-ffi` (aplikasi Android: Hari 2) |
+| Kontrak gRPC inti ↔ layanan ML + klien/servernya | ✅ kerangka (`proto/`, `gfc-rpc`, `ml/`) |
+| Adapter MAGMA (guard login 1×/jam, cache ≥ 3 s, atribusi) | ⏳ Hari 1, setelah dokumentasi resmi |
+| Akar kepercayaan Ed25519, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert` | ⏳ Hari 1 |
+| Ledger: ingest bundel, verifikasi, dedup, tanda terima Merkle | ⏳ Hari 2 |
+| Cek keterpaparan rute saat booking, headcount per zona | ⏳ Hari 2 |
+| Mesh Android: advertise/scan BLE, GATT, DTN spray-and-wait | ⏳ Hari 2 |
+| Halaman Live / Posko / Booking / Audit / Evaluasi / Simulasi | ⏳ Hari 3 |
+| Simulator & replay sintetis Marapi 75 pendaki | ⏳ Hari 3 |
+
+## Cara memakai API MAGMA
+
+- **Endpoint:** belum diisi. Endpoint, kuota, dan format resmi dibagikan saat technical briefing;
+  GFC **tidak menebak** URL/endpoint (`MAGMA_BASE_URL` sengaja kosong di `.env.example`).
+  Bagian ini diperbarui setelah dokumentasi resmi diterima.
+- **Hanya backend** (`crates/gfc-magma`) yang memanggil MAGMA. Secret Key/token tidak pernah ada di
+  frontend, aplikasi Android, log, atau repo.
+- **Login maksimal 1×/jam**; token disimpan di server (`MAGMA_TOKEN_STATE_PATH`, 0600) dan dipakai ulang.
+  Guard ditegakkan di kode dan diuji.
+- **Cache wajib**, TTL ≥ 3 s (bawaan 60 s, `MAGMA_CACHE_TTL_SECS`), satu fetch bersama untuk semua
+  request. Data lebih tua dari `MAGMA_STALE_AFTER_SECS` ditandai **"mungkin tidak terkini"**.
+- **Atribusi:** setiap tampilan memuat sumber "MAGMA Indonesia, PVMBG", waktu terbit, waktu diambil,
+  dan penyangkalan "Bukan kanal peringatan resmi PVMBG". Teks status/rekomendasi disalin byte-for-byte.
+- Tidak ada fuzzing, scanning, load test, atau uji penetrasi terhadap API MAGMA/sistem PVMBG.
+
+## Arsitektur singkat
+
+```
+Klien   : Android pendaki · Posko SAR/BPBD · Booking (mock AKTN) · Audit   ← apps/web (Laravel Rust)
+Inti    : gfc-protocol · gfc-trust · gfc-ledger · gfc-exposure · gfc-magma · gfc-rpc ⇄ ml/ (Python)
+Jaringan: mesh BLE ponsel (DTN) · pendaki turun = data mule · ponsel petugas pos = gateway
+```
+
+Rincian: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · protokol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) ·
+keamanan: [`docs/SECURITY.md`](docs/SECURITY.md) · kepatuhan lomba: [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md).
+
+## Teknologi
+
+Rust 2024 (≥ 1.99) · RustCrypto (AES, CMAC, HKDF, SHA-2) · tonic/prost (gRPC) · UniFFI (Kotlin) ·
+Laravel Rust beta (Axum + Inertia React, diputuskan setelah spike) · PostgreSQL + PostGIS ·
+Python 3.12 + uv (PyTorch CPU, Chronos-2, NetworkX, ruptures, lifelines, scikit-learn) ·
+Kotlin + Jetpack Compose · MapLibre GL JS + deck.gl dengan tile PMTiles self-host (OSM).
+Daftar komponen + lisensi: [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
+
+## Instalasi
+
+Prasyarat: Rust ≥ 1.99 (rustup), [`just`](https://github.com/casey/just), [`uv`](https://docs.astral.sh/uv/),
+Docker, Node.js (untuk `apps/web`), [`gitleaks`](https://github.com/gitleaks/gitleaks) ≥ 8.25.
+Opsional: `cargo-audit`, `cargo-deny`, `cargo-ndk` + Android NDK, toolchain nightly + `cargo-fuzz`.
+
+```bash
+cp .env.example .env     # isi nilai lokal; .env tidak pernah di-commit
+just setup               # cek Rust, uv sync, stub gRPC, docker compose up -d db
+just check               # fmt, clippy, ruff, gitleaks
+just test                # Rust, ML, cek silang test vector
+just demo                # tersedia setelah Hari 3
+```
+
+Windows: jalankan `just` dari Git Bash atau WSL2; stack penuh (Unix socket ML, fuzzing) di
+Linux/WSL2 — lihat [`docs/adr/0002-lingkungan-pengembangan.md`](docs/adr/0002-lingkungan-pengembangan.md).
+Bila port 5432 sudah dipakai proyek lain: `GFC_DB_PORT=5442 docker compose up -d db` dan sesuaikan
+port di `DATABASE_URL`.
+
+## Akun demo per peran
+
+Belum tersedia (dibuat bersama `apps/web`, Hari 1–3): pendaki, petugas pos, posko SAR/BPBD, auditor.
+
+## Video demo
+
+Belum tersedia. Skenario uji untuk juri (T1–T6) ada di CLAUDE.md §10.4.
+
+## Batasan yang diketahui
+
+- **iOS di luar scope** lomba: iOS tidak mengizinkan Manufacturer Data saat advertising. Android saja.
+- **Satelit/LoRa/tag** hanya bearer opsional di roadmap, **bukan** fitur jadi dan tidak didemokan.
+- **Data replay sintetis**: skenario Marapi memakai 75 pendaki sintetis dan zona sintetis; tidak memakai
+  data pribadi korban nyata.
+- Semua angka kinerja berasal dari pengukuran yang bisa diulang; yang belum diukur ditulis
+  "[BELUM DIUKUR]" (lihat [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)).
+
+## Status
+
+Fondasi 9 Des 2026 (CLAUDE.md §16): struktur repo, workspace Rust, `gfc-protocol` lengkap (test vector,
+proptest, fuzz target, benchmark), kontrak gRPC, kerangka ML, dokumen wajib, CI.
+
+## Lisensi & HKI
+
+Belum ditetapkan. Hak ekonomi atas karya yang diserahkan beralih ke PVMBG (Bab 9 peraturan);
+lisensi repo diputuskan setelah klarifikasi di technical briefing dan dicatat di `docs/adr/`.
+
+## Asisten AI
+
+Penggunaan asisten AI diungkapkan di [`docs/AI_ASSISTANTS.md`](docs/AI_ASSISTANTS.md).
