@@ -1,0 +1,25 @@
+# cargo-fuzz untuk decoder MILIK SENDIRI (CLAUDE.md §6.1, §13). Tidak pernah menarget MAGMA/PVMBG.
+# Jalankan: `just fuzz` (butuh toolchain nightly + cargo-fuzz; paling andal di Linux/WSL2).
+[package]
+name = "gfc-protocol-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Workspace tersendiri: dikecualikan dari workspace root (lihat Cargo.toml root).
+[workspace]
+members = ["."]
+
+[dependencies]
+gfc-protocol = { path = ".." }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "decode_verify"
+path = "fuzz_targets/decode_verify.rs"
+test = false
+doc = false
+bench = false
