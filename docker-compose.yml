@@ -1,0 +1,27 @@
+# PostgreSQL + PostGIS lokal untuk pengembangan (CLAUDE.md §5).
+# Kredensial gfc/gfc HANYA untuk dev lokal; port hanya terbuka di 127.0.0.1.
+# Image resmi proyek PostGIS: https://hub.docker.com/r/postgis/postgis
+services:
+  db:
+    image: postgis/postgis:18-3.7
+    environment:
+      POSTGRES_USER: gfc
+      POSTGRES_PASSWORD: gfc
+      POSTGRES_DB: geoforcecare
+    ports:
+      # Bawaan 5432. Bila port itu sudah dipakai proyek lain:
+      #   GFC_DB_PORT=5442 docker compose up -d db   (dan sesuaikan port di DATABASE_URL)
+      - "127.0.0.1:${GFC_DB_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL >= 18: volume dipasang di /var/lib/postgresql
+      # (PGDATA = /var/lib/postgresql/18/docker), bukan .../data.
+      - gfc-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gfc -d geoforcecare"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  gfc-db:
