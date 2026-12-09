@@ -1,0 +1,4 @@
+# Konfigurasi binding UniFFI (dibaca uniffi-bindgen dalam mode --library).
+[bindings.kotlin]
+package_name = "id.geoforcecare.ffi"
+cdylib_name = "gfc_ffi"
