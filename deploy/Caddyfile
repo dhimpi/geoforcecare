@@ -1,0 +1,21 @@
+# TEMPLAT — belum diuji. Reverse proxy HTTPS di depan apps/web (CLAUDE.md §2.3, §13 lapis C).
+# Variabel lingkungan:
+#   GFC_DOMAIN    domain publik demo (Caddy mengurus sertifikat TLS otomatis)
+#   GFC_APP_ADDR  alamat aplikasi web di host, mis. 127.0.0.1:8000
+{$GFC_DOMAIN} {
+	encode zstd gzip
+
+	# Batas body global; batas per-route (mis. 256 KB untuk /api/v1/bundles) ditegakkan aplikasi.
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy {$GFC_APP_ADDR}
+}

@@ -1,0 +1,12 @@
+# Konfigurasi gitleaks (CLAUDE.md §2.3: tidak ada kredensial di RIWAYAT Git).
+# Dijalankan oleh `just check-secrets` dan CI pada seluruh riwayat (gitleaks >= 8.25).
+title = "GeoForceCare gitleaks"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Kunci UJI deterministik yang sengaja publik (bukan rahasia): test vector protokol beacon."
+paths = [
+  '''crates/gfc-protocol/tests/vectors\.json''',
+]

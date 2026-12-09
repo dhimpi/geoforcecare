@@ -1,0 +1,51 @@
+# Skenario replay SINTETIS "marapi-2023" (CLAUDE.md §6.8, §10.3).
+#
+# - Semua pendaki, posisi, baterai, dan respons DIBANGKITKAN oleh gfc-sim.
+# - TIDAK memakai data pribadi korban nyata.
+# - Keluaran SELALU mode "SIMULASI" dan tampil dengan watermark SIMULASI.
+# - Angka di bawah adalah PARAMETER ASUMSI eksperimen, bukan data atau hasil pengukuran.
+#
+# Status: kerangka (9 Des). Parser + simulator dijadwalkan Hari 3.
+
+[scenario]
+name = "marapi-2023"
+mode = "SIMULASI"
+seed = 20231203
+
+[mountain]
+id = "marapi"
+graph_version = 1
+# Titik kawah WAJIB diisi dari sumber resmi (data gunung MAGMA/PVMBG) beserta sumbernya.
+# Sengaja dikosongkan agar tidak ada koordinat karangan:
+# crater_lat = <isi dari sumber resmi>
+# crater_lon = <isi dari sumber resmi>
+# crater_source = "<sumber>"
+
+[hikers]
+count = 75                    # CLAUDE.md §10.3
+start_window_minutes = 240    # asumsi: pendaki mulai naik tersebar dalam 4 jam
+
+[zone]
+kind = "radius"
+radius_km = 3.0               # CLAUDE.md §10.3
+label = "ZONA SINTETIS — bukan zona resmi"
+
+[alert]
+at_minutes = 300              # waktu T relatif terhadap awal simulasi (asumsi)
+ttl_secs = 21600
+
+[response]
+# Asumsi untuk menguji pipeline deteksi respons, BUKAN statistik perilaku nyata.
+p_move_away = 0.7
+delay_minutes_median = 10
+
+[battery]
+start_pct_min = 40
+start_pct_max = 100
+duty_pattern = "trek"
+
+[attacks]
+# Diaktifkan lewat flag CLI: --inject-forged, --inject-replay, --inject-relay-far
+inject_forged = 0
+inject_replay = 0
+inject_relay_far = 0

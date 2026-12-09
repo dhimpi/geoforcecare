@@ -1,0 +1,45 @@
+// Kontrak gRPC tunggal antara inti Rust (gfc-rpc) dan layanan ML Python
+// (ml/src/gfc_ml/server.py). Sumber kebenaran: CLAUDE.md §6.6.
+// Transport: Unix domain socket (GFC_ML_SOCKET). Perluas seperlunya di sini,
+// jangan menduplikasi definisi di tempat lain.
+//
+// Larangan keras (CLAUDE.md §2.2, §9): tidak ada RPC yang memprediksi status,
+// erupsi, atau tingkat aktivitas gunung. Model hanya memodelkan manusia
+// (baterai, posisi, perjumpaan, respons).
+
+syntax = "proto3";
+package gfc.v1;
+
+service Ml {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc ForecastBattery(BatteryRequest) returns (BatteryForecast);
+  rpc EstimatePositions(PositionRequest) returns (PositionResponse);
+  rpc EncounterGroups(EncounterRequest) returns (EncounterResult);
+  rpc DetectResponses(ResponseRequest) returns (ResponseResult);
+}
+
+message BatteryPoint { int64 t_unix = 1; float level_pct = 2; int32 duty_mode = 3; }
+message BatteryRequest { string trip_id = 1; repeated BatteryPoint history = 2;
+                         repeated int32 planned_duty_modes = 3; int32 horizon_minutes = 4; }
+message BatteryForecast { repeated float p10 = 1; repeated float p50 = 2; repeated float p90 = 3;
+                          int64 empty_eta_unix_p50 = 4; string model = 5; }
+
+message Observation { string trip_id = 1; int64 t_unix = 2; int32 seg_no = 3; int32 offset = 4;
+                      double rx_lat = 5; double rx_lon = 6; bool off_trail = 7; }
+message PositionRequest { string mountain_id = 1; int32 graph_version = 2;
+                          repeated Observation observations = 3; int64 at_unix = 4; int32 particles = 5; }
+message PositionEstimate { string trip_id = 1; double lat = 2; double lon = 3;
+                           double radius_m_p90 = 4; bytes particles_geojson = 5; }
+message PositionResponse { repeated PositionEstimate estimates = 1; }
+
+message Contact { string a = 1; string b = 2; int64 t_unix = 3; int32 rssi = 4; }
+message EncounterRequest { repeated Contact contacts = 1; }
+message Group { repeated string trip_ids = 1; }
+message EncounterResult { repeated Group groups = 1; }
+
+message ResponseRequest { string alert_id = 1; int64 alert_unix = 2; repeated Observation observations = 3; }
+message TripResponse { string trip_id = 1; bool moved_away = 2; int64 change_unix = 3; }
+message ResponseResult { repeated TripResponse trips = 1; bytes km_curve_json = 2; }
+
+message HealthRequest {}
+message HealthResponse { string status = 1; repeated string models = 2; }

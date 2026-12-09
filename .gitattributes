@@ -1,0 +1,18 @@
+# Semua file teks memakai LF di repo dan di working tree (CLAUDE.md §5, §14),
+# terlepas dari core.autocrlf di mesin Windows.
+* text=auto eol=lf
+
+# Skrip Windows wajib CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Biner
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.jar binary
+*.so binary
+*.pmtiles binary
+*.tif binary
+*.tiff binary

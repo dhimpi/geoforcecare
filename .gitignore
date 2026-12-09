@@ -1,9 +1,43 @@
-﻿.env
+# --- Rahasia & lingkungan (JANGAN di-commit) ---
+.env
 .env.*
 !.env.example
+*.key
+*.pem
+
+# --- Rust ---
 /target
+apps/web/target
+crates/gfc-protocol/fuzz/target
+crates/gfc-protocol/fuzz/artifacts
+crates/gfc-protocol/fuzz/corpus
+crates/gfc-protocol/fuzz/coverage
+
+# --- Android ---
+android/app/src/main/jniLibs/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# --- Python / ML ---
+ml/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# Stub gRPC hasil `just proto` (dibangkitkan, bukan sumber)
+ml/src/gfc/
+
+# --- Data mentah (hanya skrip yang di-commit) ---
+data/raw/
+data/cache/
+
+# --- Node / frontend ---
 node_modules/
 dist/
+
+# --- Lain-lain ---
 *.sqlite
 *.log
 .DS_Store
