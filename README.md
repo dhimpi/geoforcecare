@@ -44,7 +44,7 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
 | Rekaman observasi relay 27 byte + ID deterministik (unggahan idempoten) | ✅ `crates/gfc-protocol` |
 | Binding Android (UniFFI → Kotlin) untuk protokol | ✅ `crates/gfc-ffi` (aplikasi Android: Hari 2) |
 | Kontrak gRPC inti ↔ layanan ML + klien/servernya | ✅ kerangka (`proto/`, `gfc-rpc`, `ml/`) |
-| Adapter MAGMA (guard login 1×/jam, cache ≥ 3 s, kuota, atribusi) | ⏳ Hari 1 (dokumentasi resmi diterima 10 Des) |
+| Adapter MAGMA: guard login 1×/jam, token 0600 dipakai ulang, daftar putih 43 endpoint resmi, jeda ≥ 1 s | ✅ `crates/gfc-magma` (cache single-flight, kuota harian, `Attributed<T>`: ⏳ Hari 1) |
 | Akar kepercayaan Ed25519, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert` | ⏳ Hari 1 |
 | Ledger: ingest bundel, verifikasi, dedup, tanda terima Merkle | ⏳ Hari 2 |
 | Cek keterpaparan rute saat booking, headcount per zona | ⏳ Hari 2 |
