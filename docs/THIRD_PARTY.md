@@ -2,7 +2,7 @@
 
 Wajib lomba (CLAUDE.md §2.3; KTK §10 dan PK §6.5, lihat `docs/rules/`): semua komponen runtime open source dengan lisensi jelas;
 layanan proprietary hanya dengan izin tertulis panitia. Versi di bawah adalah versi **terkunci**
-(`Cargo.lock`, `ml/uv.lock`) per 2026-12-09; lisensi dibaca dari metadata paket (`cargo metadata`,
+(`Cargo.lock`, `ml/uv.lock`) per 2026-12-09 (dependensi `gfc-magma` per 2026-12-10); lisensi dibaca dari metadata paket (`cargo metadata`,
 metadata wheel Python) dan kartu model Hugging Face resmi. Diperbarui setiap dependensi berubah;
 pemeriksaan otomatis: `just audit` (`cargo deny check licenses advisories`, `pip-audit`).
 
@@ -15,8 +15,11 @@ pemeriksaan otomatis: `just audit` (`cargo deny check licenses advisories`, `pip
 | hkdf | 0.13.0 | MIT OR Apache-2.0 | runtime | gfc-protocol |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | runtime | gfc-protocol |
 | subtle | 2.6.1 | BSD-3-Clause | runtime | gfc-protocol |
-| zeroize | 1.9.2 | Apache-2.0 OR MIT | runtime | gfc-protocol |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 | runtime | gfc-protocol, gfc-ffi |
+| zeroize | 1.9.2 | Apache-2.0 OR MIT | runtime | gfc-protocol, gfc-magma |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 | runtime | gfc-protocol, gfc-ffi, gfc-magma |
+| reqwest | 0.13.5 | MIT OR Apache-2.0 | runtime | gfc-magma — HTTPS ke API MAGMA; TLS rustls 0.23.48 (Apache-2.0 OR ISC OR MIT) + aws-lc-rs 1.19.0 (ISC AND (Apache-2.0 OR ISC)), sertifikat via rustls-platform-verifier 0.7.1 (MIT OR Apache-2.0) |
+| serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | runtime | gfc-magma (respons login, state token) |
+| tokio | 1.54.1 | MIT | runtime | gfc-magma (fitur `time`: jeda antar-request) |
 | uniffi | 0.33.0 | MPL-2.0 | runtime | gfc-ffi |
 | tonic | 0.14.9 | MIT | runtime | gfc-rpc |
 | tonic-prost | 0.14.9 | MIT | runtime | gfc-rpc |
@@ -26,13 +29,16 @@ pemeriksaan otomatis: `just audit` (`cargo deny check licenses advisories`, `pip
 | criterion | 0.8.2 | Apache-2.0 OR MIT | dev | gfc-protocol |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | dev | gfc-protocol |
 | serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | dev | gfc-protocol, gfc-ffi |
-| tokio | 1.54.1 | MIT | dev | gfc-rpc |
+| tokio | 1.54.1 | MIT | dev | gfc-rpc, gfc-magma |
+| dotenvy | 0.15.7 | MIT | dev | gfc-magma (contoh `fetch` membaca `.env`) |
 | libfuzzer-sys | 0.4.13 | (MIT OR Apache-2.0) AND NCSA | fuzz | `crates/gfc-protocol/fuzz` |
 
-Seluruh graf (232 crate pihak ketiga untuk semua target/platform) memakai lisensi permisif:
-MIT/Apache-2.0 (mayoritas), BSD-2/3-Clause, Zlib, Unicode-3.0, Unlicense-OR-MIT, dan MPL-2.0
-(UniFFI dan sebagian dependensinya; copyleft lemah tingkat file, tidak mengubah lisensi kode GFC).
-Daftar yang diizinkan ditegakkan oleh `deny.toml`.
+Seluruh graf (317 crate pihak ketiga untuk semua target/platform, per 2026-12-10) memakai lisensi
+permisif: MIT/Apache-2.0 (mayoritas), ISC (antara lain kripto TLS aws-lc-rs/aws-lc-sys), BSD-2/3-Clause,
+Zlib, Unicode-3.0, Unlicense-OR-MIT, dan MPL-2.0 (UniFFI dan sebagian dependensinya; copyleft lemah
+tingkat file, tidak mengubah lisensi kode GFC). Daftar yang diizinkan ditegakkan oleh `deny.toml`.
+Pemeriksaan 2026-12-10: ekspresi lisensi dari `cargo metadata --all-features` dievaluasi terhadap
+daftar izin `deny.toml`, tanpa temuan (cargo-deny belum terpasang lokal; CI menjalankannya).
 
 ## Python — `ml/` (Python 3.12, uv)
 

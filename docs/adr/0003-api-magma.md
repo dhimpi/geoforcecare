@@ -47,7 +47,7 @@ KTK §2–§5 dan §8. Fakta dari dokumentasi (dibaca 2026-12-10):
    contoh URL dokumentasi resmi, bukan tebakan. Bila panitia menyatakan nilai lain, nilai panitia yang
    dipakai dan ADR ini diperbarui.
 2. **Endpoint:** `gfc-magma` hanya memanggil endpoint yang tercantum di dokumentasi (KTK §5.1).
-   Endpoint yang dipakai beserta alasannya ditambahkan ke ADR ini saat adapter dibangun (Hari 1).
+   Endpoint yang dipakai beserta alasannya: [ADR-0004](0004-pemakaian-magma.md).
 3. **Token:** login sekali; token dan `expired_at` disimpan di `MAGMA_TOKEN_STATE_PATH` (0600, di luar
    repo) dan dipakai ulang sampai kedaluwarsa atau ditolak (401/403). Guard 1×/jam tetap ditegakkan di
    kode (KTK §3.2). Login yang gagal tidak diulang otomatis, karena 10 kegagalan per jam mengunci login.
@@ -66,7 +66,8 @@ KTK §2–§5 dan §8. Fakta dari dokumentasi (dibaca 2026-12-10):
    `my-location` dievaluasi pada Hari 1 untuk cek rute saat booking, tetap dengan cache dan dalam batas
    60/detik. `volcano_advisory` tidak pernah ditampilkan sebagai level KRB; `remark`-nya ditampilkan apa
    adanya. Zona dinamis dari teks rekomendasi status (mis. radius X km dari kawah) tetap ditangani
-   `gfc-exposure` sesuai CLAUDE.md §6.4.
+   `gfc-exposure` sesuai CLAUDE.md §6.4. Pembaruan: CAP VEN memuat polygon area bahaya resmi untuk tiap
+   letusan dan menjadi sumber zona pertama saat letusan ([ADR-0004](0004-pemakaian-magma.md)).
 8. **Path `~`:** loader `.env` umumnya tidak meng-expand `~`, sehingga path seperti `~/.local/state/…`
    bisa jatuh ke folder `~` di dalam repo. Adapter wajib meng-expand `~` atau menolak path relatif.
    `.gitignore` memuat `~/` dan `magma_token.json` sebagai jaring pengaman.
@@ -79,3 +80,25 @@ KTK §2–§5 dan §8. Fakta dari dokumentasi (dibaca 2026-12-10):
   anggaran kuota dan `Retry-After`; URL login tidak muncul di log; data kedaluwarsa bertanda `stale`.
 - Pertanyaan terbuka no. 5 terjawab sebagian: kredensial berakhir 14 Des 2026 07.00 WIB. Jam pasti
   penyerahan dan format video belum diketahui.
+
+## Catatan implementasi (10 Des 2026)
+
+- Klien inti `gfc-magma` selesai: `MagmaClient` (guard login, state token 0600, jeda antar-request),
+  daftar putih `endpoints::DOCUMENTED` (43 endpoint GET), dan pesan galat tanpa URL maupun kredensial,
+  dengan 25 unit test. Eksplorasi memakai `cargo run -p gfc-magma --example fetch`.
+- Login pertama (±21.50 WIB) sukses: `type` Bearer, `expired_at` `2026-12-13 00:00:00`, `days_remaining`
+  3. Jadi token berlaku sampai 14 Des 2026 07.00 WIB, cocok dengan email panitia. Secret Key yang
+  diterbitkan panitia berbentuk JWT; jangan dikira token bearer.
+- Eksplorasi: 42 dari 43 endpoint GET diambil (WMS tidak, karena berupa citra peta) dengan 1 login,
+  39 permintaan ber-token, dan 6 permintaan publik, berjeda 3 detik. Respons mentah dan katalognya
+  disimpan lokal di `data/cache/` (di-ignore Git, tidak didistribusikan).
+- Perilaku yang perlu diketahui:
+  - `/api/v2/volcano/{var,ven,vona}/filter` menolak `end_date` = hari ini (HTTP 422), meski dokumentasi
+    menulis "cannot be after today"; pakai paling lambat kemarin. Filter gempa dan gerakan tanah
+    menerima tanggal hari ini.
+  - ID kamera visual memuat `:` (mis. `AMB:PAMB:CCTV:0`); daftar putih mengizinkan karakter itu.
+  - Bentuk respons tidak seragam: array di puncak (`volcano/list`, `volcano/var`), `data` + `links` +
+    `meta` (VEN, VONA, gempa, gerakan tanah), `success` + `data` (`latest`, visual, wilayah), dan
+    `url` + `latest` (`list/status`, dashboard). Parser dibuat per endpoint.
+  - `volcano/list` memberi tingkat aktivitas sebagai angka (`ga_status` 1–4), sedangkan `list/status`
+    memberi teks resmi (mis. "Level III (Siaga)"). Teks resmi itulah yang ditampilkan apa adanya.

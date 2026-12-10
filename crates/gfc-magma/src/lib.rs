@@ -1,11 +1,11 @@
 //! # gfc-magma — adapter API MAGMA (CLAUDE.md §2.1, §6.5)
 //!
 //! Satu-satunya tempat GFC memanggil API MAGMA, dan hanya dari backend.
-//! Status: **kerangka** (9 Des). Dokumentasi resmi diterima 10 Des
-//! (`docs/adr/0003-api-magma.md`): `MAGMA_BASE_URL` diambil dari dokumentasi itu,
-//! dan endpoint hanya dari daftar resminya — jangan menebak URL/endpoint.
-//! Sampai adapter selesai: trait `MagmaSource` + `FixtureSource` (data contoh
-//! lokal berlabel SIMULASI).
+//! Status (10 Des): klien inti — [`MagmaClient`] (guard login, state token 0600,
+//! jeda antar-request) dan daftar putih [`endpoints::DOCUMENTED`] dari dokumentasi
+//! resmi (`docs/adr/0003-api-magma.md`); jangan menebak URL/endpoint.
+//! Belum: cache single-flight, `Attributed<T>`, trait `MagmaSource` +
+//! `FixtureSource` (data contoh lokal berlabel SIMULASI).
 //!
 //! Aturan yang ditegakkan di kode (Hari 1), masing-masing dengan test:
 //! - Login maksimal 1×/jam: `last_login_at` + token disimpan di
@@ -21,6 +21,16 @@
 //! - Setiap nilai keluar dibungkus `Attributed<T> { data, source, published_at,
 //!   fetched_at, stale }`; teks status/rekomendasi disimpan byte-for-byte.
 //! - Tidak ada fuzzing/scanning/load test terhadap MAGMA.
+
+pub mod client;
+pub mod config;
+pub mod endpoints;
+mod error;
+pub mod token;
+
+pub use client::{Fetched, MagmaClient, TokenInfo, TokenSource};
+pub use config::MagmaConfig;
+pub use error::MagmaError;
 
 /// Atribusi sumber wajib pada setiap tampilan data MAGMA (CLAUDE.md §2.2).
 pub const SOURCE_ATTRIBUTION: &str = "MAGMA Indonesia, PVMBG";
