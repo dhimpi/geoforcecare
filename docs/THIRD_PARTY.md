@@ -1,6 +1,6 @@
 # Komponen pihak ketiga
 
-Wajib lomba (CLAUDE.md §2.3, Bab 10.5–10.6): semua komponen runtime open source dengan lisensi jelas;
+Wajib lomba (CLAUDE.md §2.3; KTK §10 dan PK §6.5, lihat `docs/rules/`): semua komponen runtime open source dengan lisensi jelas;
 layanan proprietary hanya dengan izin tertulis panitia. Versi di bawah adalah versi **terkunci**
 (`Cargo.lock`, `ml/uv.lock`) per 2026-12-09; lisensi dibaca dari metadata paket (`cargo metadata`,
 metadata wheel Python) dan kartu model Hugging Face resmi. Diperbarui setiap dependensi berubah;
@@ -91,6 +91,12 @@ Lisensi dicek dari metadata crate (`cargo info`) dan API GitHub per 2026-12-09.
 | GitHub Actions: actions/checkout, actions/upload-artifact, dtolnay/rust-toolchain, astral-sh/setup-uv | MIT (CI saja) |
 | GitHub Action: taiki-e/install-action | Apache-2.0 (CI saja) |
 | GitHub Action: Swatinem/rust-cache | LGPL-3.0 (CI saja; tidak didistribusikan bersama karya) |
+
+## API eksternal
+
+| API | Versi | Sumber | Ketentuan |
+|---|---|---|---|
+| MAGMA Open API (PVMBG, Badan Geologi) | v2 | Dokumentasi resmi <https://documenter.getpostman.com/view/8106830/2sBY4Mu1rW>; base URL `https://vsi.esdm.go.id/data` | Sumber data wajib lomba (PK §2.2); dipakai sesuai KTK §2–§5 dan §8; tidak memberi hak kepemilikan atas API/data (PK §9.9); kredensial tim berlaku s.d. 14 Des 2026 07.00 WIB. Rincian: [`docs/adr/0003-api-magma.md`](adr/0003-api-magma.md) |
 
 ## Layanan proprietary
 

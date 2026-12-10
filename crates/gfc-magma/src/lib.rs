@@ -1,14 +1,21 @@
 //! # gfc-magma — adapter API MAGMA (CLAUDE.md §2.1, §6.5)
 //!
 //! Satu-satunya tempat GFC memanggil API MAGMA, dan hanya dari backend.
-//! Status: **kerangka** (9 Des). **Endpoint diisi hanya setelah dokumentasi
-//! resmi diterima saat technical briefing** — jangan menebak URL/endpoint;
-//! `MAGMA_BASE_URL` sengaja kosong. Sebelum itu: trait `MagmaSource` +
-//! `FixtureSource` (data contoh lokal berlabel SIMULASI).
+//! Status: **kerangka** (9 Des). Dokumentasi resmi diterima 10 Des
+//! (`docs/adr/0003-api-magma.md`): `MAGMA_BASE_URL` diambil dari dokumentasi itu,
+//! dan endpoint hanya dari daftar resminya — jangan menebak URL/endpoint.
+//! Sampai adapter selesai: trait `MagmaSource` + `FixtureSource` (data contoh
+//! lokal berlabel SIMULASI).
 //!
 //! Aturan yang ditegakkan di kode (Hari 1), masing-masing dengan test:
 //! - Login maksimal 1×/jam: `last_login_at` + token disimpan di
 //!   `MAGMA_TOKEN_STATE_PATH` (0600); login ditolak bila < [`MIN_LOGIN_INTERVAL_SECS`].
+//!   Token berlaku sepanjang masa kredensial, jadi dipakai ulang sampai kedaluwarsa;
+//!   login gagal tidak diulang otomatis (batas gagal 10×/jam). Path `~` di-expand
+//!   atau ditolak bila relatif.
+//! - URL login memuat `secret_key` di query string: tidak pernah ditulis ke log.
+//! - Kuota per App ID: 60 permintaan/menit dan 5.000/hari untuk `/api/v2`;
+//!   respons 429 dihormati lewat `Retry-After`.
 //! - Cache wajib, TTL ≥ [`MIN_CACHE_TTL_SECS`] (bawaan 60 s), satu fetch bersama
 //!   untuk semua request (single-flight). Tanpa retry agresif; backoff eksponensial.
 //! - Setiap nilai keluar dibungkus `Attributed<T> { data, source, published_at,

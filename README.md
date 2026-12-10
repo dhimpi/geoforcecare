@@ -44,7 +44,7 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
 | Rekaman observasi relay 27 byte + ID deterministik (unggahan idempoten) | ✅ `crates/gfc-protocol` |
 | Binding Android (UniFFI → Kotlin) untuk protokol | ✅ `crates/gfc-ffi` (aplikasi Android: Hari 2) |
 | Kontrak gRPC inti ↔ layanan ML + klien/servernya | ✅ kerangka (`proto/`, `gfc-rpc`, `ml/`) |
-| Adapter MAGMA (guard login 1×/jam, cache ≥ 3 s, atribusi) | ⏳ Hari 1, setelah dokumentasi resmi |
+| Adapter MAGMA (guard login 1×/jam, cache ≥ 3 s, kuota, atribusi) | ⏳ Hari 1 (dokumentasi resmi diterima 10 Des) |
 | Akar kepercayaan Ed25519, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert` | ⏳ Hari 1 |
 | Ledger: ingest bundel, verifikasi, dedup, tanda terima Merkle | ⏳ Hari 2 |
 | Cek keterpaparan rute saat booking, headcount per zona | ⏳ Hari 2 |
@@ -54,13 +54,19 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
 
 ## Cara memakai API MAGMA
 
-- **Endpoint:** belum diisi. Endpoint, kuota, dan format resmi dibagikan saat technical briefing;
-  GFC **tidak menebak** URL/endpoint (`MAGMA_BASE_URL` sengaja kosong di `.env.example`).
-  Bagian ini diperbarui setelah dokumentasi resmi diterima.
+- **Dokumentasi resmi:** <https://documenter.getpostman.com/view/8106830/2sBY4Mu1rW>; fakta dan
+  keputusan di [`docs/adr/0003-api-magma.md`](docs/adr/0003-api-magma.md). Base URL
+  `https://vsi.esdm.go.id/data` (`MAGMA_BASE_URL`) diambil dari contoh URL di dokumentasi itu. GFC hanya
+  memanggil endpoint yang tercantum di sana dan **tidak menebak** URL/endpoint.
 - **Hanya backend** (`crates/gfc-magma`) yang memanggil MAGMA. Secret Key/token tidak pernah ada di
-  frontend, aplikasi Android, log, atau repo.
-- **Login maksimal 1×/jam**; token disimpan di server (`MAGMA_TOKEN_STATE_PATH`, 0600) dan dipakai ulang.
-  Guard ditegakkan di kode dan diuji.
+  frontend, aplikasi Android, log, atau repo; kredensial tim hanya ada di `.env` lokal.
+- **Autentikasi:** `POST /api/login/stakeholder` dengan App ID + Secret Key menghasilkan *bearer token*
+  untuk header `Authorization` di setiap `/api/v2/**`. Token berlaku sampai kredensial berakhir
+  (14 Des 2026 07.00 WIB), jadi login cukup sekali: token disimpan di server
+  (`MAGMA_TOKEN_STATE_PATH`, 0600) dan dipakai ulang. Guard **login maksimal 1×/jam** ditegakkan di kode
+  dan diuji. URL login memuat Secret Key, sehingga tidak pernah ditulis ke log.
+- **Kuota** per App ID: 60 permintaan/menit dan 5.000 permintaan/hari untuk `/api/v2`; respons 429
+  dihormati lewat `Retry-After`.
 - **Cache wajib**, TTL ≥ 3 s (bawaan 60 s, `MAGMA_CACHE_TTL_SECS`), satu fetch bersama untuk semua
   request. Data lebih tua dari `MAGMA_STALE_AFTER_SECS` ditandai **"mungkin tidak terkini"**.
 - **Atribusi:** setiap tampilan memuat sumber "MAGMA Indonesia, PVMBG", waktu terbit, waktu diambil,

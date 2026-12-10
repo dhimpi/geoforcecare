@@ -7,13 +7,16 @@ Status: Diusulkan · Diterima · Digantikan oleh ADR-xxxx.
 |---|---|---|
 | [0001](0001-web-shell.md) | Kulit web: Laravel Rust vs Axum murni | Diusulkan (menunggu spike Hari 1) |
 | [0002](0002-lingkungan-pengembangan.md) | Lingkungan pengembangan: Linux/WSL2 untuk stack penuh | Diterima |
+| [0003](0003-api-magma.md) | API MAGMA: sumber resmi, autentikasi, kuota, konsekuensi desain | Diterima |
 
 ## Pertanyaan terbuka (CLAUDE.md §17) — jawaban dicatat sebagai ADR baru
 
-1. Ruang lingkup pengalihan hak ekonomi (Bab 9) dan lisensi repo. *(jangan buat `LICENSE` sebelum ini terjawab)*
+1. Ruang lingkup pengalihan hak ekonomi (PK §9) dan lisensi repo. *(jangan buat `LICENSE` sebelum ini terjawab)*
 2. Apakah Cloudflare Tunnel/hosting tertentu diizinkan, atau wajib alternatif open source (Caddy + VPS).
-3. Endpoint, kuota, dan format resmi API MAGMA; apakah ada data zona KRB/geometri resmi atau hanya teks rekomendasi.
+3. ~~Endpoint, kuota, dan format resmi API MAGMA; apakah ada data zona KRB/geometri resmi atau hanya teks rekomendasi.~~
+   **Terjawab di [ADR-0003](0003-api-magma.md):** endpoint & kuota resmi tercatat; KRB gunung api tersedia sebagai
+   lookup per koordinat (bukan poligon mentah); nama layer WMS hanya lewat kanal resmi.
 4. Apakah analisis riset di luar aplikasi (notebook) tentang data aktivitas gunung diperbolehkan — default: **tidak** dimasukkan ke aplikasi.
-5. Jam pasti batas penyerahan dan format video.
+5. Jam pasti batas penyerahan dan format video. *(Sebagian: kredensial API berakhir 14 Des 2026 07.00 WIB — ADR-0003.)*
 
 Keputusan lain yang wajib ADR: pilihan DEM (DEMNAS vs Copernicus GLO-30), format kanonik `SignedAlert`.

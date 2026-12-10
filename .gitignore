@@ -4,6 +4,9 @@
 !.env.example
 *.key
 *.pem
+# Jaring pengaman: path "~/..." yang tidak di-expand jatuh ke folder "~" di dalam repo (ADR-0003)
+~/
+magma_token.json
 
 # --- Rust ---
 /target
