@@ -28,6 +28,7 @@ maupun uji penetrasi ke sana).
 | Penyalahgunaan orang dalam | Log transparansi + RBAC + log akses |
 | Kunci akar bocor | Offline/terpisah, threshold (produksi), prosedur rotasi |
 | DoS ingest | Rate limit, batas body, verifikasi murah sebelum kerja mahal |
+| Kredensial atau token MAGMA bocor | Hanya di `.env` (0600) dan state token (0600, di luar repo); gitleaks pada seluruh riwayat; pesan galat tanpa URL login; aturan tim §5.1; lapor panitia (KTK §2.7) |
 
 ## 3. Klaim keamanan beacon (yang boleh ditulis)
 
@@ -61,6 +62,44 @@ Catatan desain yang perlu dipahami penguji:
 - Kunci akar & master perangkat dirujuk lewat **path** di luar repo; Secret Key MAGMA hanya di backend.
 - Log memakai `tracing` tanpa kunci, token, booking token, atau koordinat presisi di level info.
 
+### 5.1 Kredensial MAGMA bersama tim
+
+Tim hanya punya **satu pasang** App ID + Secret Key (KTK §2.1), dan semua batasnya berlaku **per
+kredensial, bukan per orang** ([ADR-0003](adr/0003-api-magma.md)):
+
+- Login sukses maksimal 1×/jam. Login gagal maksimal 10×/jam; setelah itu login dengan Secret Key yang
+  benar pun ditolak sampai `Retry-After` lewat.
+- Kuota data `/api/v2` 60 permintaan/menit dan 5.000/hari dibagi seluruh tim, termasuk eksperimen dan
+  contoh `fetch`.
+- Token berlaku sampai kredensial berakhir (14 Des 2026 07.00 WIB, kecuali finalis), jadi cukup **satu
+  login** untuk seluruh lomba.
+- Guard login di `gfc-magma` hanya tahu login dari mesinnya sendiri; ia tidak bisa mencegah anggota lain
+  login dari mesin lain.
+
+Aturan tim:
+
+1. **Satu pemegang login.** Hanya satu backend yang login dan menyimpan token di `MAGMA_TOKEN_STATE_PATH`
+   (0600, di luar repo). Anggota lain tidak login sendiri.
+2. Anggota lain memakai backend bersama itu bila sudah berjalan. Anggota yang menjalankan adapter sendiri
+   butuh `.env` berisi kredensial tim **dan** salinan berkas token dari pemegang login; keduanya diserahkan
+   langsung antaranggota (bukan di grup, issue, atau repo), berkas token ditaruh di
+   `MAGMA_TOKEN_STATE_PATH` dengan izin 600, lalu salinan di media pengiriman dihapus. Dengan token yang
+   masih berlaku, adapter tidak login.
+3. Semua akses lewat adapter `gfc-magma`. Jangan login atau memanggil API lewat Postman, `curl`, atau skrip
+   lain (CLAUDE.md §18): cara itu memakai jatah login dan kuota tanpa guard.
+4. Di luar penyerahan pada butir 2, App ID, Secret Key, dan token tidak pernah ditempel di chat, issue,
+   log, tangkapan layar, atau repo. Cek `.env` tanpa menampilkan nilainya:
+   `grep -cE '^MAGMA_(APP_ID|SECRET_KEY)=.+' .env` (hasil `2` berarti keduanya terisi).
+5. Login dijawab **429**: ada login lain dalam satu jam terakhir; minta token dari pemegang login, jangan
+   mencoba lagi. Data dijawab **401**: token tidak berlaku (mungkin dicabut); hentikan dan kabari pemegang
+   login, jangan login berulang.
+6. Kredensial atau token terbuka ke publik atau hilang: segera lapor panitia lewat kanal resmi (KTK §2.7).
+   Kredensial dicabut dan diganti sekali; terbuka untuk kedua kalinya dihitung pelanggaran (KTK §2.8–2.9).
+   Setelah pengganti diterima, hapus berkas token lama.
+
 ## 6. Melaporkan masalah keamanan
 
 Laporkan langsung ke tim (jangan membuka issue publik untuk kerentanan). Kontak: [ISI KONTAK TIM].
+
+Kerentanan yang tidak sengaja ditemukan di API MAGMA atau sistem PVMBG dilaporkan **tertutup ke panitia**
+lewat kanal resmi paling lambat 1×24 jam, tidak dimanfaatkan, dan tidak disebarkan (KTK §6).

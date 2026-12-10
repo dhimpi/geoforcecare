@@ -60,6 +60,9 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
   memanggil endpoint yang tercantum di sana dan **tidak menebak** URL/endpoint.
 - **Hanya backend** (`crates/gfc-magma`) yang memanggil MAGMA. Secret Key/token tidak pernah ada di
   frontend, aplikasi Android, log, atau repo; kredensial tim hanya ada di `.env` lokal.
+- **Kredensial bersama tim:** satu pasang untuk seluruh tim, dan batas login serta kuota berlaku per
+  kredensial, bukan per orang. Satu pemegang login; anggota lain tidak login sendiri. Aturan lengkapnya:
+  [`docs/SECURITY.md`](docs/SECURITY.md) §5.1.
 - **Autentikasi:** `POST /api/login/stakeholder` dengan App ID + Secret Key menghasilkan *bearer token*
   untuk header `Authorization` di setiap `/api/v2/**`. Token berlaku sampai kredensial berakhir
   (14 Des 2026 07.00 WIB), jadi login cukup sekali: token disimpan di server
