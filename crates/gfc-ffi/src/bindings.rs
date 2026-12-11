@@ -204,8 +204,8 @@ pub fn encode_observation(record: ObservationRecordFfi) -> Result<Vec<u8>, GfcEr
         .to_vec())
 }
 
-/// `observation_id = SHA-256(beacon ‖ relay_device_id ‖ rx_time)[..16]`
-/// — dipakai ponsel untuk memeriksa tanda terima Merkle sebelum menghapus bundel.
+/// `observation_id = SHA-256(beacon Ã¢â‚¬â€“ relay_device_id Ã¢â‚¬â€“ rx_time)[..16]`
+/// Ã¢â‚¬â€ dipakai ponsel untuk memeriksa tanda terima Merkle sebelum menghapus bundel.
 ///
 /// # Errors
 /// `invalid_length` bila beacon bukan 13 byte atau `relay_device_id` bukan 16 byte.
@@ -221,6 +221,28 @@ pub fn observation_id(
         rx_time,
     )
     .to_vec())
+}
+
+/// Memecah payload EWS 77 byte menjadi 7 fragmen BLE masing-masing 11 byte
+/// untuk transmisi estafet antar-mule (store-and-forward).
+///
+/// # Errors
+/// invalid_length bila payload bukan 77 byte.
+#[uniffi::export]
+pub fn split_ews_payload(payload: Vec<u8>) -> Result<Vec<Vec<u8>>, GfcError> {
+    let fragments = proto::split_ews_payload(&payload)?;
+    Ok(fragments.into_iter().map(|frag| frag.to_vec()).collect())
+}
+
+/// Merakit ulang 7 fragmen BLE masing-masing 11 byte menjadi payload EWS 77 byte
+/// setelah diterima oleh ponsel dari estafet mule.
+///
+/// # Errors
+/// `invalid_length` bila jumlah fragmen bukan 7 atau ada fragmen yang bukan 11 byte.
+#[uniffi::export]
+pub fn reassemble_ews_payload(fragments: Vec<Vec<u8>>) -> Result<Vec<u8>, GfcError> {
+    let payload = proto::reassemble_ews_fragments(&fragments)?;
+    Ok(payload.to_vec())
 }
 
 #[cfg(test)]
@@ -291,5 +313,24 @@ mod tests {
             flags: 0,
         };
         assert!(encode_observation(record).is_err());
+        let ews_err = split_ews_payload(vec![0; 76]).err().unwrap();
+        assert!(matches!(ews_err, GfcError::Protocol { ref code, .. } if code == "invalid_length"));
+        let frags = split_ews_payload((0u8..77).collect()).unwrap();
+        assert_eq!(frags.len(), 7);
+        assert!(frags.iter().all(|f| f.len() == 11));
+        let original: Vec<u8> = (0u8..77).collect();
+        assert_eq!(reassemble_ews_payload(frags.clone()).unwrap(), original);
+        let mut short_frags = frags.clone();
+        short_frags.pop();
+        assert!(matches!(
+            reassemble_ews_payload(short_frags).err().unwrap(),
+            GfcError::Protocol { ref code, .. } if code == "invalid_length"
+        ));
+        let mut bad_item_frags = frags;
+        bad_item_frags[2].pop();
+        assert!(matches!(
+            reassemble_ews_payload(bad_item_frags).err().unwrap(),
+            GfcError::Protocol { ref code, .. } if code == "invalid_length"
+        ));
     }
 }

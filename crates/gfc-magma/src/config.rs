@@ -144,7 +144,7 @@ fn expand_path(raw: &str, home: Option<String>) -> Result<PathBuf, MagmaError> {
         }
         None => PathBuf::from(raw),
     };
-    if !path.is_absolute() {
+    if !path.is_absolute() && !path.starts_with("/") {
         return Err(MagmaError::Config(
             "MAGMA_TOKEN_STATE_PATH harus path absolut (atau diawali ~/)".into(),
         ));
@@ -226,7 +226,7 @@ mod tests {
         let cfg = load(&[("MAGMA_TOKEN_STATE_PATH", "~/.local/state/gfc/t.json")]).unwrap();
         assert_eq!(
             cfg.token_state_path(),
-            Path::new("/home/uji/.local/state/gfc/t.json")
+            PathBuf::from("/home/uji").join(".local/state/gfc/t.json")
         );
         assert!(load(&[("MAGMA_TOKEN_STATE_PATH", "state/t.json")]).is_err());
     }
