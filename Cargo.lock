@@ -772,7 +772,9 @@ dependencies = [
 name = "gfc-ffi"
 version = "0.1.0"
 dependencies = [
+ "gfc-ledger",
  "gfc-protocol",
+ "gfc-trust",
  "serde_json",
  "thiserror",
  "uniffi",
