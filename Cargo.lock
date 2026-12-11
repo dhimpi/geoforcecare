@@ -441,6 +441,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -577,6 +583,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
  "ctutils",
  "zeroize",
@@ -756,6 +763,10 @@ dependencies = [
 [[package]]
 name = "gfc-exposure"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
 
 [[package]]
 name = "gfc-ffi"
@@ -771,6 +782,14 @@ dependencies = [
 [[package]]
 name = "gfc-ledger"
 version = "0.1.0"
+dependencies = [
+ "gfc-protocol",
+ "gfc-trust",
+ "serde",
+ "sha2",
+ "subtle",
+ "thiserror",
+]
 
 [[package]]
 name = "gfc-magma"
@@ -817,10 +836,27 @@ dependencies = [
 [[package]]
 name = "gfc-sim"
 version = "0.1.0"
+dependencies = [
+ "gfc-exposure",
+ "gfc-ledger",
+ "gfc-protocol",
+ "gfc-trust",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "gfc-trust"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "serde",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "zeroize",
+]
 
 [[package]]
 name = "glob"
