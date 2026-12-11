@@ -18,6 +18,7 @@
 //!   available and turns stale with age.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -30,11 +31,12 @@ use crate::attributed::{Attributed, DataMode};
 use crate::cap::{self, CapAlert, CapEntryKind, CapFeed, CapFeedEntry};
 use crate::changes::{NewItemDetector, StatusChange, StatusTracker};
 use crate::client::{Fetched, now_unix};
-use crate::config::is_uuid;
-use crate::endpoints::{self, Auth};
+use crate::config::{expand_path, is_uuid};
+use crate::endpoints::{self, Auth, path_of};
 use crate::models::{
     self, PressRelease, PressReleasePage, StatusDate, VarEntry, VenDetail, VolcanoListEntry,
 };
+use crate::persist::DiskCache;
 use crate::schedule::{self, DEFAULT_SCHEDULE, JobKind, PollJob};
 use crate::source::{LoginPolicy, MagmaSource};
 use crate::{MIN_CACHE_TTL_SECS, MIN_LOGIN_INTERVAL_SECS, MagmaError};
@@ -60,6 +62,9 @@ pub struct HubConfig {
     pub max_cached: usize,
     /// Events buffered per subscriber; slower subscribers miss the oldest.
     pub event_capacity: usize,
+    /// Folder that keeps the last answers across restarts (`MAGMA_CACHE_DIR`,
+    /// absolute, outside the repository). `None`: memory only.
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl Default for HubConfig {
@@ -73,6 +78,7 @@ impl Default for HubConfig {
             on_demand_per_hour: 60,
             max_cached: 256,
             event_capacity: 64,
+            cache_dir: None,
         }
     }
 }
@@ -91,6 +97,18 @@ impl HubConfig {
         }
         if let Some(stale) = env_secs(&get, "MAGMA_STALE_AFTER_SECS")? {
             cfg.stale_after = stale;
+        }
+        if let Some(raw) = get("MAGMA_CACHE_DIR")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+        {
+            let dir = expand_path(&raw, get("HOME")).map_err(|_| {
+                MagmaError::Config(
+                    "MAGMA_CACHE_DIR harus path absolut (atau diawali ~/ dengan HOME di-set)"
+                        .into(),
+                )
+            })?;
+            cfg.cache_dir = Some(dir);
         }
         cfg.validate()?;
         Ok(cfg)
@@ -111,6 +129,15 @@ impl HubConfig {
         if !(1..=4_096).contains(&self.event_capacity) || self.max_cached == 0 {
             return Err(MagmaError::Config(
                 "event_capacity harus 1–4096 dan max_cached minimal 1".into(),
+            ));
+        }
+        if self
+            .cache_dir
+            .as_ref()
+            .is_some_and(|dir| !dir.is_absolute())
+        {
+            return Err(MagmaError::Config(
+                "MAGMA_CACHE_DIR harus path absolut".into(),
             ));
         }
         schedule::validate(&self.schedule)
@@ -231,6 +258,10 @@ pub struct HubHealth {
     pub on_demand_last_hour: usize,
     /// One entry per scheduled job.
     pub jobs: Vec<JobHealth>,
+    /// Answers loaded from `cache_dir` at start.
+    pub disk_loaded: usize,
+    /// Last problem reading or writing `cache_dir`, if any.
+    pub disk_error: Option<String>,
 }
 
 /// State of one scheduled job.
@@ -278,14 +309,20 @@ enum Command {
 }
 
 impl MagmaHub {
-    /// Starts the poller on the current Tokio runtime. Every job is polled once
-    /// right away.
+    /// Starts the poller on the current Tokio runtime. With `cache_dir`, the
+    /// answers kept there are served right away; every job is polled at once
+    /// unless its answer on disk is younger than its interval.
     pub fn start<S: MagmaSource>(source: S, cfg: HubConfig) -> Result<Self, MagmaError> {
         cfg.validate()?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
             MagmaError::Config("MagmaHub::start harus dipanggil di dalam runtime Tokio".into())
         })?;
         let mode = source.mode();
+        let disk = cfg
+            .cache_dir
+            .as_deref()
+            .map(|root| DiskCache::open(root, mode))
+            .transpose()?;
         let shared = Arc::new(Shared {
             mode,
             cache_ttl: cfg.cache_ttl,
@@ -294,7 +331,15 @@ impl MagmaHub {
         });
         let (commands, inbox) = mpsc::channel(64);
         let (events, _) = broadcast::channel(cfg.event_capacity);
-        let actor = Actor::new(source, cfg, Arc::clone(&shared), events.clone(), inbox);
+        let mut actor = Actor::new(
+            source,
+            cfg,
+            Arc::clone(&shared),
+            events.clone(),
+            inbox,
+            disk,
+        );
+        actor.restore();
         actor.publish_health();
         runtime.spawn(actor.run());
         Ok(Self {
@@ -411,12 +456,6 @@ impl MagmaHub {
     }
 }
 
-fn path_of(path_and_query: &str) -> &str {
-    path_and_query
-        .split_once('?')
-        .map_or(path_and_query, |(p, _)| p)
-}
-
 fn cap_path(uuid: &str) -> String {
     format!("/api/public/cap/ven/{uuid}")
 }
@@ -477,6 +516,8 @@ impl State {
                 public_paused_until_unix: None,
                 on_demand_last_hour: 0,
                 jobs: Vec::new(),
+                disk_loaded: 0,
+                disk_error: None,
             },
         }
     }
@@ -492,13 +533,13 @@ struct Snapshot<T> {
 
 impl<T> Snapshot<T> {
     fn new(
-        data: T,
+        data: Arc<T>,
         published_at: Option<String>,
         fetched_at_unix: u64,
         stale_after_secs: u64,
     ) -> Self {
         Self {
-            data: Arc::new(data),
+            data,
             published_at,
             fetched_at_unix,
             stale_after_secs,
@@ -520,7 +561,9 @@ impl<T> Snapshot<T> {
 /// One on-demand answer.
 struct Cached {
     fetched: Arc<Fetched>,
-    at: Instant,
+    /// When this process fetched it; `None` for an answer loaded from disk,
+    /// which is never fresh and is served only when MAGMA cannot answer.
+    at: Option<Instant>,
 }
 
 impl Shared {
@@ -549,7 +592,7 @@ impl Shared {
         let cached = state
             .cache
             .get(key)
-            .filter(|c| c.at.elapsed() < self.cache_ttl)?;
+            .filter(|c| c.at.is_some_and(|at| at.elapsed() < self.cache_ttl))?;
         Some(self.attributed(&cached.fetched))
     }
 
@@ -559,24 +602,39 @@ impl Shared {
         state.cache.get(key).map(|c| self.attributed(&c.fetched))
     }
 
-    fn store(&self, key: &str, fetched: Arc<Fetched>, max_entries: usize) {
+    /// Caches a fresh answer; returns the keys evicted to stay within `max_entries`.
+    fn store(&self, key: &str, fetched: Arc<Fetched>, max_entries: usize) -> Vec<String> {
         let mut state = self.write();
         let cached = Cached {
             fetched,
-            at: Instant::now(),
+            at: Some(Instant::now()),
         };
         state.cache.insert(key.to_owned(), cached);
+        let mut evicted = Vec::new();
         while state.cache.len() > max_entries {
+            // Answers from disk go first, then the oldest.
             let oldest = state
                 .cache
                 .iter()
-                .min_by_key(|(_, c)| c.at)
+                .min_by_key(|(_, c)| (c.at, c.fetched.fetched_at_unix))
                 .map(|(k, _)| k.clone());
-            match oldest {
-                Some(key) => state.cache.remove(&key),
-                None => break,
+            let Some(oldest) = oldest else {
+                break;
             };
+            state.cache.remove(&oldest);
+            evicted.push(oldest);
         }
+        evicted
+    }
+
+    /// Caches an answer loaded from disk (never fresh).
+    fn restore(&self, fetched: Fetched) {
+        let key = fetched.path_and_query.clone();
+        let cached = Cached {
+            fetched: Arc::new(fetched),
+            at: None,
+        };
+        self.write().cache.insert(key, cached);
     }
 }
 
@@ -596,6 +654,17 @@ struct Actor<S> {
     status: StatusTracker,
     feed_ids: NewItemDetector,
     report_ids: NewItemDetector,
+    disk: Option<DiskCache>,
+    disk_loaded: usize,
+    disk_error: Option<String>,
+}
+
+/// What change detection needs from a stored snapshot.
+enum Stored {
+    StatusDate(Arc<StatusDate>),
+    PressReleases(Arc<PressReleasePage>),
+    CapFeed(Arc<CapFeed>),
+    Other,
 }
 
 struct JobState {
@@ -633,6 +702,7 @@ impl<S: MagmaSource> Actor<S> {
         shared: Arc<Shared>,
         events: broadcast::Sender<HubEvent>,
         inbox: mpsc::Receiver<Command>,
+        disk: Option<DiskCache>,
     ) -> Self {
         let now = Instant::now();
         let jobs = cfg
@@ -661,6 +731,9 @@ impl<S: MagmaSource> Actor<S> {
             status: StatusTracker::new(),
             feed_ids: NewItemDetector::new(SEEN_IDS),
             report_ids: NewItemDetector::new(SEEN_IDS),
+            disk,
+            disk_loaded: 0,
+            disk_error: None,
         }
     }
 
@@ -812,9 +885,45 @@ impl<S: MagmaSource> Actor<S> {
         };
     }
 
-    /// Parses a scheduled answer, stores the snapshot, emits change events and
-    /// returns the new eruption entries to announce, oldest first.
+    /// Parses a scheduled answer, stores and persists the snapshot, emits change
+    /// events and returns the new eruption entries to announce, oldest first.
     fn ingest(&mut self, job: PollJob, fetched: &Fetched) -> Result<Vec<CapFeedEntry>, MagmaError> {
+        let stored = self.store_snapshot(job, fetched)?;
+        self.persist(fetched);
+        let mut eruptions = Vec::new();
+        match stored {
+            Stored::StatusDate(status) => {
+                for change in self.status.observe(&status) {
+                    self.emit(MagmaEvent::StatusChanged(change));
+                }
+            }
+            Stored::PressReleases(page) => {
+                let new = self
+                    .report_ids
+                    .observe(page.items.iter().map(|p| p.id.as_str()));
+                for item in page.items.iter().rev().filter(|p| new.contains(&p.id)) {
+                    self.emit(MagmaEvent::NewSpecialReport(item.clone()));
+                }
+            }
+            Stored::CapFeed(feed) => {
+                let new = self
+                    .feed_ids
+                    .observe(feed.entries.iter().map(|e| e.id.as_str()));
+                eruptions = feed
+                    .entries
+                    .iter()
+                    .rev()
+                    .filter(|e| matches!(e.kind, CapEntryKind::Ven { .. }) && new.contains(&e.id))
+                    .cloned()
+                    .collect();
+            }
+            Stored::Other => {}
+        }
+        Ok(eruptions)
+    }
+
+    /// Parses a scheduled answer and replaces its snapshot.
+    fn store_snapshot(&self, job: PollJob, fetched: &Fetched) -> Result<Stored, MagmaError> {
         let at = fetched.fetched_at_unix;
         let stale = self
             .cfg
@@ -822,59 +931,106 @@ impl<S: MagmaSource> Actor<S> {
             .max(job.every.saturating_mul(2))
             .as_secs();
         let body = fetched.body.as_slice();
-        let mut events = Vec::new();
-        let mut eruptions = Vec::new();
-        match job.kind {
+        Ok(match job.kind {
             JobKind::StatusDate => {
-                let parsed = StatusDate::parse(body)?;
-                let changes = self.status.observe(&parsed);
-                events.extend(changes.into_iter().map(MagmaEvent::StatusChanged));
-                self.shared.write().status_date = Some(Snapshot::new(parsed, None, at, stale));
+                let data = Arc::new(StatusDate::parse(body)?);
+                let snapshot = Snapshot::new(Arc::clone(&data), None, at, stale);
+                self.shared.write().status_date = Some(snapshot);
+                Stored::StatusDate(data)
             }
             JobKind::Var => {
-                let parsed = models::parse_var(body)?;
-                self.shared.write().var = Some(Snapshot::new(parsed, None, at, stale));
+                let data = Arc::new(models::parse_var(body)?);
+                self.shared.write().var = Some(Snapshot::new(data, None, at, stale));
+                Stored::Other
             }
             JobKind::VolcanoList => {
-                let parsed = models::parse_volcano_list(body)?;
-                self.shared.write().volcano_list = Some(Snapshot::new(parsed, None, at, stale));
+                let data = Arc::new(models::parse_volcano_list(body)?);
+                self.shared.write().volcano_list = Some(Snapshot::new(data, None, at, stale));
+                Stored::Other
             }
             JobKind::PressRelease => {
-                let parsed = models::parse_press_releases(body)?;
-                let new = self
-                    .report_ids
-                    .observe(parsed.items.iter().map(|p| p.id.as_str()));
-                events.extend(
-                    parsed
-                        .items
-                        .iter()
-                        .rev()
-                        .filter(|p| new.contains(&p.id))
-                        .cloned()
-                        .map(MagmaEvent::NewSpecialReport),
-                );
-                self.shared.write().press_releases = Some(Snapshot::new(parsed, None, at, stale));
+                let data = Arc::new(models::parse_press_releases(body)?);
+                let snapshot = Snapshot::new(Arc::clone(&data), None, at, stale);
+                self.shared.write().press_releases = Some(snapshot);
+                Stored::PressReleases(data)
             }
             JobKind::CapFeed => {
-                let parsed = cap::parse_feed(body)?;
-                let new = self
-                    .feed_ids
-                    .observe(parsed.entries.iter().map(|e| e.id.as_str()));
-                eruptions = parsed
-                    .entries
-                    .iter()
-                    .rev()
-                    .filter(|e| matches!(e.kind, CapEntryKind::Ven { .. }) && new.contains(&e.id))
-                    .cloned()
-                    .collect();
-                let updated = parsed.updated.clone();
-                self.shared.write().cap_feed = Some(Snapshot::new(parsed, updated, at, stale));
+                let data = Arc::new(cap::parse_feed(body)?);
+                let updated = data.updated.clone();
+                let snapshot = Snapshot::new(Arc::clone(&data), updated, at, stale);
+                self.shared.write().cap_feed = Some(snapshot);
+                Stored::CapFeed(data)
+            }
+        })
+    }
+
+    /// Loads the answers kept on disk. A scheduled answer younger than its
+    /// interval postpones that job's first poll; on-demand answers are cached
+    /// as not fresh. Nothing from disk feeds change detection: the first live
+    /// poll is still the baseline.
+    fn restore(&mut self) {
+        let Some(disk) = &self.disk else {
+            return;
+        };
+        let loaded = disk.load();
+        if let Some(first) = loaded.skipped.first() {
+            self.disk_error = Some(format!(
+                "{} berkas cache dilewati, mis. {first}",
+                loaded.skipped.len()
+            ));
+        }
+        let now = Instant::now();
+        let now_unix = now_unix();
+        let mut on_demand = Vec::new();
+        for fetched in loaded.answers {
+            let scheduled = self
+                .jobs
+                .iter()
+                .position(|j| j.job.path() == fetched.path_and_query);
+            if let Some(i) = scheduled {
+                let job = self.jobs[i].job;
+                if self.store_snapshot(job, &fetched).is_err() {
+                    continue;
+                }
+                self.disk_loaded += 1;
+                let age = now_unix.saturating_sub(fetched.fetched_at_unix);
+                if fetched.fetched_at_unix <= now_unix && age < job.every.as_secs() {
+                    self.jobs[i].next_at = Some(now + job.every - Duration::from_secs(age));
+                }
+            } else if endpoints::match_documented(path_of(&fetched.path_and_query))
+                .is_some_and(schedule::on_demand_allowed)
+            {
+                on_demand.push(fetched);
             }
         }
-        for event in events {
-            self.emit(event);
+        // Newest first, up to the cache size; older files are removed.
+        on_demand.sort_by_key(|f| std::cmp::Reverse(f.fetched_at_unix));
+        for (n, fetched) in on_demand.into_iter().enumerate() {
+            if n < self.cfg.max_cached {
+                self.shared.restore(fetched);
+                self.disk_loaded += 1;
+            } else {
+                self.unpersist(&fetched.path_and_query);
+            }
         }
-        Ok(eruptions)
+    }
+
+    /// Writes an answer to the disk cache, if there is one.
+    fn persist(&mut self, fetched: &Fetched) {
+        if let Some(disk) = &self.disk
+            && let Err(err) = disk.save(fetched)
+        {
+            self.disk_error = Some(err.to_string());
+        }
+    }
+
+    /// Removes an answer from the disk cache, if there is one.
+    fn unpersist(&mut self, key: &str) {
+        if let Some(disk) = &self.disk
+            && let Err(err) = disk.remove(key)
+        {
+            self.disk_error = Some(err.to_string());
+        }
     }
 
     /// Fetches both official versions of a new eruption once, then announces it.
@@ -943,8 +1099,13 @@ impl<S: MagmaSource> Actor<S> {
         match self.source.fetch(key).await {
             Ok(fetched) => {
                 let fetched = Arc::new(fetched);
-                self.shared
+                let evicted = self
+                    .shared
                     .store(key, Arc::clone(&fetched), self.cfg.max_cached);
+                for old in &evicted {
+                    self.unpersist(old);
+                }
+                self.persist(&fetched);
                 Ok(self.shared.attributed(&fetched))
             }
             Err(err) => {
@@ -1012,6 +1173,8 @@ impl<S: MagmaSource> Actor<S> {
                     active: j.next_at.is_some(),
                 })
                 .collect(),
+            disk_loaded: self.disk_loaded,
+            disk_error: self.disk_error.clone(),
         };
         self.shared.write().health = health;
     }
@@ -1099,6 +1262,8 @@ fn retry_delay(every: Duration, failures: u32, max_backoff: Duration) -> Duratio
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::config::MagmaConfig;
     use crate::source::FixtureSource;
@@ -1662,6 +1827,174 @@ mod tests {
         assert_eq!(hub.cap_alert(UUID_B).await.unwrap_err(), HubError::Closed);
         advance(120).await;
         assert_eq!(f.calls(FEED), 1, "no polling after shutdown");
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("gfc-magma-hub-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    fn with_disk(root: &Path) -> HubConfig {
+        HubConfig {
+            cache_dir: Some(root.to_path_buf()),
+            ..HubConfig::default()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_answers_survive_a_restart() {
+        let root = temp_root("restart");
+        let first = fixture();
+        first.set_fetched_at(Some(1_000));
+        let hub = start_with(&first, with_disk(&root));
+        settle().await;
+        let before = hub.status_date().unwrap();
+        hub.shutdown().await;
+        settle().await;
+
+        // As after the credentials expire: no token, and the feed is unreachable.
+        let second = FixtureSource::new();
+        second.set_token_available(false);
+        second.set_transport_error(FEED);
+        let hub = start_with(&second, with_disk(&root));
+        settle().await;
+        let after = hub.status_date().unwrap();
+        assert_eq!(after.data, before.data);
+        assert_eq!(after.fetched_at_unix, 1_000);
+        assert!(after.stale);
+        assert_eq!(after.stale_label, Some(STALE_LABEL));
+        assert_eq!(after.mode, DataMode::Simulasi);
+        assert!(hub.var().is_some());
+        assert!(hub.volcano_list().is_some());
+        assert!(hub.press_releases().is_some());
+        assert_eq!(
+            hub.cap_feed().unwrap().published_at.as_deref(),
+            Some("2026-01-01T10:00:00+07:00")
+        );
+        assert_eq!(hub.health().disk_loaded, 5);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fresh_answers_on_disk_postpone_the_first_poll() {
+        let root = temp_root("postpone");
+        let first = fixture();
+        let hub = start_with(&first, with_disk(&root));
+        settle().await;
+        hub.shutdown().await;
+        settle().await;
+
+        let second = fixture();
+        let hub = start_with(&second, with_disk(&root));
+        settle().await;
+        assert_eq!(
+            second.total_calls(),
+            0,
+            "every answer on disk is younger than its interval"
+        );
+        assert!(hub.status_date().is_some());
+        advance(61).await;
+        assert_eq!(
+            (second.calls(FEED), second.calls(STATUS), second.calls(VAR)),
+            (1, 1, 0)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn on_demand_answers_survive_a_restart() {
+        let root = temp_root("ondemand");
+        let cfg = HubConfig {
+            schedule: Vec::new(),
+            ..with_disk(&root)
+        };
+        let first = FixtureSource::new();
+        first.set_body(
+            &cap_path(UUID_A),
+            XML,
+            testdata::cap_alert(UUID_A, "L", "r"),
+        );
+        let hub = start_with(&first, cfg.clone());
+        hub.cap_alert(UUID_A).await.unwrap();
+        hub.shutdown().await;
+        settle().await;
+
+        let second = FixtureSource::new();
+        second.set_status(&cap_path(UUID_A), 503, None);
+        let hub = start_with(&second, cfg);
+        assert_eq!(hub.health().disk_loaded, 1);
+        let alert = hub.cap_alert(UUID_A).await.unwrap();
+        assert_eq!(alert.data.identifier, UUID_A);
+        assert_eq!(
+            second.calls(&cap_path(UUID_A)),
+            1,
+            "a copy from disk is not fresh: MAGMA is asked first"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn evicted_answers_leave_the_disk() {
+        let root = temp_root("evict");
+        let cfg = HubConfig {
+            schedule: Vec::new(),
+            max_cached: 1,
+            ..with_disk(&root)
+        };
+        let f = FixtureSource::new();
+        for uuid in [UUID_A, UUID_B] {
+            f.set_body(&cap_path(uuid), XML, testdata::cap_alert(uuid, "L", "r"));
+        }
+        let hub = start_with(&f, cfg.clone());
+        hub.cap_alert(UUID_A).await.unwrap();
+        advance(1).await;
+        hub.cap_alert(UUID_B).await.unwrap();
+        hub.shutdown().await;
+        settle().await;
+
+        let again = FixtureSource::new();
+        again.set_status(&cap_path(UUID_A), 503, None);
+        again.set_status(&cap_path(UUID_B), 503, None);
+        let hub = start_with(&again, cfg);
+        assert_eq!(hub.health().disk_loaded, 1);
+        assert!(hub.cap_alert(UUID_B).await.is_ok(), "B is still on disk");
+        assert!(hub.cap_alert(UUID_A).await.is_err(), "A was evicted");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unusable_cache_dir_stops_the_start() {
+        let root = temp_root("blocked");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("SIMULASI"), b"bukan folder").unwrap();
+        assert!(matches!(
+            MagmaHub::start(FixtureSource::new(), with_disk(&root)),
+            Err(MagmaError::Io(_))
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn config_reads_an_absolute_cache_dir() {
+        let dir = std::env::temp_dir().join("gfc-magma-cache-uji");
+        let text = dir.to_str().unwrap().to_owned();
+        let cfg =
+            HubConfig::from_lookup(|k| (k == "MAGMA_CACHE_DIR").then(|| text.clone())).unwrap();
+        assert_eq!(cfg.cache_dir.as_deref(), Some(dir.as_path()));
+        assert_eq!(HubConfig::from_lookup(|_| None).unwrap().cache_dir, None);
+        let relative =
+            HubConfig::from_lookup(|k| (k == "MAGMA_CACHE_DIR").then(|| "relatif/cache".into()));
+        assert!(relative.is_err());
+        let home = std::env::temp_dir();
+        let home_text = home.to_str().unwrap().to_owned();
+        let cfg = HubConfig::from_lookup(|k| match k {
+            "MAGMA_CACHE_DIR" => Some("~/gfc-cache".to_owned()),
+            "HOME" => Some(home_text.clone()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(cfg.cache_dir, Some(home.join("gfc-cache")));
     }
 
     #[test]

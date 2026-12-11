@@ -24,6 +24,9 @@
 //!   terlampaui oleh jadwal + permintaan pengguna.
 //! - 401/403 atau token tidak ada: semua `/api/v2` berhenti sampai restart, tanpa
 //!   login ulang otomatis. 429: semua `/api/v2` dijeda sesuai `Retry-After`.
+//! - Jawaban terakhir bisa disimpan di `MAGMA_CACHE_DIR` (di luar repo, 0600) dan
+//!   dimuat lagi saat restart, jadi setelah kredensial berakhir data terakhir tetap
+//!   tampil berlabel basi (ADR-0004 §3.7). Folder LIVE dan SIMULASI terpisah.
 //! - Setiap nilai keluar dibungkus `Attributed<T> { data, mode, source, disclaimer,
 //!   published_at, fetched_at, stale }`; teks status/rekomendasi disimpan byte-for-byte.
 //! - Bagian `gempa`, `visual`, dan `klimatologi` VAR tidak diurai: tidak boleh masuk
@@ -39,6 +42,7 @@ pub mod endpoints;
 mod error;
 pub mod hub;
 pub mod models;
+mod persist;
 pub mod schedule;
 pub mod source;
 #[cfg(test)]

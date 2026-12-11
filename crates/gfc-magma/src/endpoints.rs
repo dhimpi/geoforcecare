@@ -306,6 +306,13 @@ pub const DOCUMENTED: &[Endpoint] = &[
     ),
 ];
 
+/// The path part of `path_and_query` (everything before `?`).
+pub(crate) fn path_of(path_and_query: &str) -> &str {
+    path_and_query
+        .split_once('?')
+        .map_or(path_and_query, |(p, _)| p)
+}
+
 /// Finds the documented endpoint for `path` (no query string), if any.
 pub fn match_documented(path: &str) -> Option<&'static Endpoint> {
     DOCUMENTED

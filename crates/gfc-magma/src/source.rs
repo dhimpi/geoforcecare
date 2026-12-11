@@ -158,9 +158,7 @@ impl MagmaSource for FixtureSource {
     }
 
     async fn fetch(&mut self, path_and_query: &str) -> Result<Fetched, MagmaError> {
-        let path = path_and_query
-            .split_once('?')
-            .map_or(path_and_query, |(p, _)| p);
+        let path = endpoints::path_of(path_and_query);
         let endpoint = endpoints::match_documented(path)
             .ok_or_else(|| MagmaError::UndocumentedEndpoint(path.to_owned()))?;
         let mut state = self.lock();

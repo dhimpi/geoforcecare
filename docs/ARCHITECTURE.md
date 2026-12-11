@@ -96,7 +96,7 @@ web apa pun; bila spike Laravel Rust gagal, hanya kulitnya yang diganti (`apps/w
 | `proto/` + `gfc-rpc` | Kontrak + stub tonic terbangkitkan; klien UDS (Unix) |
 | `ml/` | Kerangka; server gRPC dengan `Health` |
 | `gfc-ffi` | Binding UniFFI untuk protokol (Kotlin terbangkitkan), test vektor lewat API FFI; verifikasi `SignedAlert` menyusul |
-| `gfc-magma` | Klien MAGMA + poller jadwal ADR-0004 (`MagmaHub`): cache single-flight, `Attributed<T>`, deteksi perubahan, sumber LIVE/SIMULASI; integrasi ke `apps/web` menyusul |
+| `gfc-magma` | Klien MAGMA + poller jadwal ADR-0004 (`MagmaHub`): cache single-flight yang bertahan lintas restart (`MAGMA_CACHE_DIR`), `Attributed<T>`, deteksi perubahan, sumber LIVE/SIMULASI; integrasi ke `apps/web` menyusul |
 | `gfc-trust`, `gfc-ledger`, `gfc-exposure`, `gfc-sim` | Kerangka yang terkompilasi + rencana per modul (Hari 1–3) |
 | `apps/web` | Belum dibuat (spike Hari 1) |
 | `android/` | Belum dibuat (Hari 2) |

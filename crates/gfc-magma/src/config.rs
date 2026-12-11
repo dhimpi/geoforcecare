@@ -134,7 +134,7 @@ pub(crate) fn is_uuid(s: &str) -> bool {
 
 /// Expands a leading `~/` (dotenv loaders do not) and requires an absolute path,
 /// so the token file can never land inside the repository by accident.
-fn expand_path(raw: &str, home: Option<String>) -> Result<PathBuf, MagmaError> {
+pub(crate) fn expand_path(raw: &str, home: Option<String>) -> Result<PathBuf, MagmaError> {
     let path = match raw.strip_prefix("~/") {
         Some(rest) => {
             let home = home.filter(|h| !h.is_empty()).ok_or_else(|| {
