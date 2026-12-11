@@ -161,6 +161,10 @@ pub fn compute_bundle_digest(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcceptedObservation {
     pub observation_id: [u8; ID_LEN],
+    pub beacon_id: [u8; ID_LEN],
+    /// Raw 27-byte observation record exactly as received, retained for persistence.
+    pub raw_record: [u8; 27],
+    pub status_bits: u8,
     pub trip_id: [u8; 16],
     pub relay_device_id: [u8; 16],
     pub epoch: u64,
@@ -507,6 +511,8 @@ impl PresenceLedger {
 
         Ok(AcceptedObservation {
             observation_id: obs_id,
+            beacon_id: record.beacon_id(),
+            raw_record: record.to_bytes(),
             trip_id: cand.trip_id,
             relay_device_id: *relay_device_id,
             epoch: cand.epoch,
@@ -523,6 +529,11 @@ impl PresenceLedger {
             off_trail: fields.off_trail(),
             alert_ack: fields.alert_ack(),
             battery_level: fields.battery_level(),
+            status_bits: u8::from(fields.sos()) << 6
+                | u8::from(fields.moving()) << 5
+                | u8::from(fields.off_trail()) << 4
+                | u8::from(fields.alert_ack()) << 3
+                | fields.battery_level(),
         })
     }
 

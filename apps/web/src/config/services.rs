@@ -1,6 +1,78 @@
 use laravel::config::Section;
 use laravel::time::ExactDuration;
 
+pub const DEVICE_CERT_TTL_SECS: u64 = 9_000_000_000;
+
+pub struct TrustAnchors {
+    pub root_signer: gfc_trust::cert::Ed25519Signer,
+    pub root_public_key: [u8; 32],
+    pub region_cert: gfc_trust::cert::RegionKeyCert,
+    pub region_signer: gfc_trust::cert::Ed25519Signer,
+    pub receipt_signer: gfc_trust::cert::Ed25519Signer,
+    pub admin_token: Option<String>,
+}
+
+#[laravel::container::singleton]
+async fn trust_anchors(config: Section<Gfc>) -> laravel::Result<TrustAnchors> {
+    let root_seed = decode_seed("GFC_ROOT_SEED", config.root_seed.as_deref())?;
+    let region_seed = decode_seed("GFC_REGION_SEED", config.region_seed.as_deref())?;
+    let receipt_seed = decode_seed("GFC_RECEIPT_SEED", config.receipt_seed.as_deref())?;
+
+    let root = gfc_trust::cert::Ed25519Signer::from_seed(root_seed)?;
+    let region_signer = gfc_trust::cert::Ed25519Signer::from_seed(region_seed)?;
+    let receipt_signer = gfc_trust::cert::Ed25519Signer::from_seed(receipt_seed)?;
+
+    let region_cert = gfc_trust::cert::RegionKeyCert::issue(
+        &root,
+        &config.region_id,
+        region_signer.public_key(),
+        0,
+        DEVICE_CERT_TTL_SECS,
+    )?;
+    let root_public_key = root.public_key();
+
+    Ok(TrustAnchors {
+        root_signer: root,
+        root_public_key,
+        region_cert,
+        region_signer,
+        receipt_signer,
+        admin_token: config.admin_token.clone(),
+    })
+}
+
+fn decode_seed(name: &str, raw: Option<&str>) -> laravel::Result<[u8; 32]> {
+    let Some(raw) = raw.filter(|value| !value.trim().is_empty()) else {
+        return Err(laravel::Error::msg(format!(
+            "{name} must be set to a hex-encoded 32-byte Ed25519 seed"
+        )));
+    };
+    decode_hex32(raw.trim())
+        .ok_or_else(|| laravel::Error::msg(format!("{name} must be 64 hex characters")))
+}
+
+fn decode_hex32(raw: &str) -> Option<[u8; 32]> {
+    if raw.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (index, chunk) in raw.as_bytes().chunks_exact(2).enumerate() {
+        let hi = hex_nibble(chunk[0])?;
+        let lo = hex_nibble(chunk[1])?;
+        out[index] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Section)]
 pub struct Sentry {
     #[env("SENTRY_DSN")]
@@ -28,6 +100,22 @@ pub struct Gfc {
     /// Bearer token required by the slot registration and EWS signing routes.
     #[env("GFC_ADMIN_TOKEN")]
     pub admin_token: Option<String>,
+
+    /// Hex-encoded 32-byte Ed25519 seed for the offline root key.
+    #[env("GFC_ROOT_SEED")]
+    pub root_seed: Option<String>,
+
+    /// Hex-encoded 32-byte Ed25519 seed for the regional key.
+    #[env("GFC_REGION_SEED")]
+    pub region_seed: Option<String>,
+
+    /// Hex-encoded 32-byte Ed25519 seed used to sign custody receipts.
+    #[env("GFC_RECEIPT_SEED")]
+    pub receipt_seed: Option<String>,
+
+    /// Region identifier embedded in issued device certificates.
+    #[env("GFC_REGION_ID", default = "tn-semeru")]
+    pub region_id: String,
 
     /// Redis key that stores the highest EWS alert id accepted so far.
     #[env("GFC_EWS_LAST_ALERT_ID_KEY", default = "gfc:ews:last_alert_id")]

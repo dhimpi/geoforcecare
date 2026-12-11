@@ -88,14 +88,21 @@ web apa pun; bila spike Laravel Rust gagal, hanya kulitnya yang diganti (`apps/w
 - UI SIMULASI selalu memakai watermark dan zona sintetis berlabel. Mode LIVE hanya menampilkan data MAGMA
   apa adanya; tidak ada status "hasil GFC".
 
-## 6. Status implementasi (9 Des 2026)
+## 6. Status implementasi (12 Des 2026)
 
 | Komponen | Status |
 |---|---|
 | `gfc-protocol` | **Selesai**: codec beacon v1, KDF, pseudonim, rekaman observasi 27 byte + ID, pembungkus BLE; test vector, proptest, target fuzz, benchmark |
+| `gfc-trust` | **Selesai**: Ed25519 akar/wilayah, sertifikat perangkat P-256, revokasi monoton, log transparansi + STH + `verify_chain`, `SignedAlert` Ed25519 (mode + TTL) |
+| `gfc-ledger` | **Selesai**: ingest 27 byte, dedup, `CustodyReceipt` Merkle, alasan penolakan; `AcceptedObservation` kini membawa `beacon_id`/`raw_record`/`status_bits` untuk persistensi |
+| `gfc-exposure` | **Selesai**: zona resmi, keterpaparan rute, headcount terisolasi per mode |
 | `proto/` + `gfc-rpc` | Kontrak + stub tonic terbangkitkan; klien UDS (Unix) |
 | `ml/` | Kerangka; server gRPC dengan `Health` |
-| `gfc-ffi` | Binding UniFFI untuk protokol (Kotlin terbangkitkan), test vektor lewat API FFI; verifikasi `SignedAlert` menyusul |
-| `gfc-trust`, `gfc-ledger`, `gfc-exposure`, `gfc-magma`, `gfc-sim` | Kerangka yang terkompilasi + rencana per modul (Hari 1–3) |
-| `apps/web` | Belum dibuat (spike Hari 1) |
+| `gfc-ffi` | Binding UniFFI untuk protokol + trust store, `SignedAlert`, rantai perangkat, tanda tangan bundel 2 langkah (Kotlin terbangkitkan) |
+| `gfc-magma`, `gfc-sim` | Kerangka yang terkompilasi + rencana per modul |
+| `apps/web` | **Persistensi penuh PostgreSQL/PostGIS** (bukan in-memory): repository trips/observations/receipts/alerts/devices/transparency; handler memakai anchor kepercayaan **server** (root/region/receipt), waktu server, dan revokasi dari DB; endpoint admin ber-`Authorization`; 5 endpoint baru (`devices/activate`, `sync`, `live/volcanoes`, `audit/log`, `revocations/publish`). MAGMA worker di luar scope: `/live/volcanoes` menyajikan data tersimpan dan `503` "data MAGMA belum tersedia" bila kosong |
 | `android/` | Belum dibuat (Hari 2) |
+
+> Catatan verifikasi: test integrasi nyata ada di `apps/web/tests/api.rs` (butuh PostgreSQL/PostGIS
+> lokal via `docker compose up -d db` dan `PGSSLMODE=disable`). Seluruh skenario DB dijalankan berurutan
+> dalam satu `#[laravel::test]` agar berbagi satu pool koneksi.

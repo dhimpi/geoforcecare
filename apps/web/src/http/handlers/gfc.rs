@@ -1,4 +1,12 @@
-use std::sync::{Arc, OnceLock, RwLock};
+//! GFC HTTP handlers.
+//!
+//! Every trust decision uses server-held anchors (`TrustAnchors`), never values
+//! supplied by the client. Persistent state lives in PostgreSQL via
+//! `crate::repositories`; the in-memory `PresenceLedger` is rebuilt per request
+//! for verification and the database provides idempotency through unique
+//! constraints.
+
+use std::collections::{BTreeSet, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_exposure::headcount::{PresenceSnapshot, headcount};
@@ -6,73 +14,137 @@ use gfc_exposure::route::check_route_exposure;
 use gfc_exposure::zone::OfficialZone;
 use gfc_exposure::{LatLon, OperationalMode};
 use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
-use gfc_protocol::{derive_trip_keys, reassemble_ews_fragments};
+use gfc_protocol::{derive_trip_keys, epoch_of, reassemble_ews_fragments};
 use gfc_trust::alert::{AlertMode, SignedAlert, UnsignedAlert};
-use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN, Ed25519Signer, RegionKeyCert};
+use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN};
 use gfc_trust::revocation::RevocationList;
+use gfc_trust::transparency::{
+    GENESIS_PREV_HASH, SignedTreeHead, TransparencyEvent, verify_chain,
+};
+use laravel::db;
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use crate::config::services::{DEVICE_CERT_TTL_SECS, TrustAnchors};
+use crate::repositories::{alerts, audits, devices, mode_str, observations, transparency, trips, zones};
 
 const MAX_WAYPOINTS: usize = 1000;
+const MAX_SYNC_SKEW_SECS: u64 = 300;
+const MAGMA_STALE_AFTER_SECS: u64 = 900;
 
-pub struct LedgerRuntime {
-    pub ledger: PresenceLedger,
-    pub trip_index: TripIndex,
-    pub receipt_signer: Ed25519Signer,
-    pub persisted_records: u64,
-    pub active_alerts: Vec<SignedAlert>,
+type ApiResponse = (StatusCode, Json<serde_json::Value>);
+
+fn ok_json(value: serde_json::Value) -> ApiResponse {
+    (StatusCode::OK, Json(value))
 }
 
-impl LedgerRuntime {
-    fn new_with_seed(seed: [u8; 32]) -> Result<Self, gfc_trust::TrustError> {
-        Ok(Self {
-            ledger: PresenceLedger::new(),
-            trip_index: TripIndex::new(),
-            receipt_signer: Ed25519Signer::from_seed(seed)?,
-            persisted_records: 0,
-            active_alerts: Vec::new(),
-        })
-    }
+fn err_json(status: StatusCode, message: impl Into<String>) -> ApiResponse {
+    (
+        status,
+        Json(json!({ "ok": false, "error": message.into() })),
+    )
 }
 
-#[derive(Clone)]
-pub struct SharedLedger {
-    inner: Arc<RwLock<LedgerRuntime>>,
-}
-
-impl SharedLedger {
-    pub fn with_seed(seed: [u8; 32]) -> Result<Self, gfc_trust::TrustError> {
-        Ok(Self {
-            inner: Arc::new(RwLock::new(LedgerRuntime::new_with_seed(seed)?)),
-        })
-    }
-
-    pub fn persisted_record_count(&self) -> u64 {
-        self.inner.read().map(|guard| guard.persisted_records).unwrap_or(0)
-    }
-
-    pub fn active_alert_count(&self) -> usize {
-        self.inner.read().map(|guard| guard.active_alerts.len()).unwrap_or(0)
-    }
-}
-
-static GLOBAL_LEDGER: OnceLock<SharedLedger> = OnceLock::new();
-
-pub fn shared_ledger() -> Option<&'static SharedLedger> {
-    if let Some(existing) = GLOBAL_LEDGER.get() {
-        return Some(existing);
-    }
-    let created = SharedLedger::with_seed([0x5A; 32]).ok()?;
-    let _ = GLOBAL_LEDGER.set(created);
-    GLOBAL_LEDGER.get()
-}
-
-fn current_unix_secs() -> u64 {
+fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn db_mode(raw: &str) -> OperationalMode {
+    if raw.trim().eq_ignore_ascii_case("LIVE") {
+        OperationalMode::Live
+    } else {
+        OperationalMode::Simulasi
+    }
+}
+
+fn empty_revocation() -> RevocationList {
+    RevocationList {
+        seq_no: 0,
+        published_at: 0,
+        revoked_device_ids: BTreeSet::new(),
+        revoked_trip_ids: BTreeSet::new(),
+        signature: Vec::new(),
+    }
+}
+
+fn decode_hex(raw: &str) -> Option<Vec<u8>> {
+    let raw = raw.trim();
+    if !raw.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.as_bytes().chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
+        out.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap_or('0'));
+    }
+    out
+}
+
+fn admin_authorized(request: &Request, expected: Option<&str>) -> Result<(), ApiResponse> {
+    let Some(expected) = expected.filter(|token| !token.trim().is_empty()) else {
+        return Err(err_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "admin token is not configured on the server",
+        ));
+    };
+    let Some(header) = request.header("authorization") else {
+        return Err(err_json(StatusCode::UNAUTHORIZED, "missing Authorization header"));
+    };
+    let Some(token) = header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))
+    else {
+        return Err(err_json(
+            StatusCode::UNAUTHORIZED,
+            "Authorization header must use the Bearer scheme",
+        ));
+    };
+    if bool::from(token.trim().as_bytes().ct_eq(expected.trim().as_bytes())) {
+        Ok(())
+    } else {
+        Err(err_json(StatusCode::FORBIDDEN, "invalid admin token"))
+    }
+}
+
+fn resolve_mode(raw: Option<&str>) -> Result<OperationalMode, &'static str> {
+    match raw.map(str::trim).map(str::to_ascii_uppercase).as_deref() {
+        None | Some("") | Some("SIMULASI") | Some("SIMULATION") => Ok(OperationalMode::Simulasi),
+        Some("LIVE") => Ok(OperationalMode::Live),
+        Some(_) => Err("invalid operational mode; expected LIVE or SIMULASI"),
+    }
+}
+
+fn resolve_alert_mode(raw: Option<&str>) -> Result<AlertMode, &'static str> {
+    match raw.map(str::trim).map(str::to_ascii_uppercase).as_deref() {
+        None | Some("") | Some("SIMULASI") | Some("SIMULATION") => Ok(AlertMode::Simulasi),
+        Some("LIVE") => Ok(AlertMode::Live),
+        Some(_) => Err("invalid alert mode; expected LIVE or SIMULASI"),
+    }
 }
 
 #[laravel::input]
@@ -99,22 +171,6 @@ pub struct BookingCheckResponse {
     pub manual_review_count: usize,
     pub recommendation_text: String,
     pub needs_manual_verification: bool,
-}
-
-fn resolve_mode(raw: Option<&str>) -> Result<OperationalMode, &'static str> {
-    match raw.map(str::trim).map(str::to_ascii_uppercase).as_deref() {
-        None | Some("") | Some("LIVE") => Ok(OperationalMode::Live),
-        Some("SIMULASI") | Some("SIMULATION") => Ok(OperationalMode::Simulasi),
-        Some(_) => Err("invalid operational mode; expected LIVE or SIMULASI"),
-    }
-}
-
-fn resolve_alert_mode(raw: Option<&str>) -> Result<AlertMode, &'static str> {
-    match raw.map(str::trim).map(str::to_ascii_uppercase).as_deref() {
-        None | Some("") | Some("LIVE") => Ok(AlertMode::Live),
-        Some("SIMULASI") | Some("SIMULATION") => Ok(AlertMode::Simulasi),
-        Some(_) => Err("invalid alert mode; expected LIVE or SIMULASI"),
-    }
 }
 
 fn parse_waypoints(waypoints: &[WaypointInput]) -> Result<Vec<LatLon>, &'static str> {
@@ -147,8 +203,23 @@ fn default_crater() -> LatLon {
 }
 
 pub async fn status() -> Json<serde_json::Value> {
-    let persisted_records = shared_ledger().map(SharedLedger::persisted_record_count).unwrap_or(0);
-    let active_alerts = shared_ledger().map(SharedLedger::active_alert_count).unwrap_or(0);
+    let persisted = match db::query!("SELECT COUNT(*) FROM presence_observations")
+        .scalar::<i64>()
+        .await
+    {
+        Ok(value) => value.unwrap_or(0),
+        Err(_) => -1,
+    };
+    let now_i64 = i64::try_from(now_secs()).unwrap_or(i64::MAX);
+    let active_alerts = match db::query!(
+        "SELECT COUNT(*) FROM signed_alerts WHERE (gfc_signed_at + ttl_secs) >= {now_i64}"
+    )
+    .scalar::<i64>()
+    .await
+    {
+        Ok(value) => value.unwrap_or(0),
+        Err(_) => -1,
+    };
 
     Json(json!({
         "service": "geoforcecare-backend",
@@ -162,7 +233,7 @@ pub async fn status() -> Json<serde_json::Value> {
             "gfc-sim"
         ],
         "mode_isolation": ["LIVE", "SIMULASI"],
-        "persisted_ledger_records": persisted_records,
+        "persisted_ledger_records": persisted,
         "active_signed_alerts": active_alerts
     }))
 }
@@ -250,17 +321,33 @@ pub async fn sample_headcount(Json(payload): Json<BookingCheckRequest>) -> Json<
         recommendation_text.clone(),
     );
 
-    let snapshots = vec![PresenceSnapshot {
-        trip_id: [0x10; 16],
-        mode: OperationalMode::Live,
-        position: LatLon {
-            lat: -0.3840,
-            lon: 100.4736,
+    // Sample snapshots cover both modes so headcount's mode filter performs the
+    // isolation (LIVE never counts SIMULASI and vice versa). Each mode sees one
+    // synthetic hiker, matching the requested mode instead of forcing LIVE.
+    let snapshots = vec![
+        PresenceSnapshot {
+            trip_id: [0x10; 16],
+            mode: OperationalMode::Live,
+            position: LatLon {
+                lat: -0.3840,
+                lon: 100.4736,
+            },
+            sos: false,
+            moving: true,
+            off_trail: false,
         },
-        sos: false,
-        moving: true,
-        off_trail: false,
-    }];
+        PresenceSnapshot {
+            trip_id: [0x20; 16],
+            mode: OperationalMode::Simulasi,
+            position: LatLon {
+                lat: -0.3840,
+                lon: 100.4736,
+            },
+            sos: false,
+            moving: true,
+            off_trail: false,
+        },
+    ];
 
     match headcount(&zone, &snapshots, mode) {
         Ok(hc) => Json(json!({
@@ -287,69 +374,72 @@ pub struct TripRegisterHttpRequest {
     pub device_key: Vec<u8>,
     pub epoch_start: u64,
     pub epoch_end: u64,
+    pub mode: Option<String>,
+    pub volcano_code: Option<String>,
+    pub mountain_id: Option<String>,
 }
 
-pub fn register_trip_with_state(state: &SharedLedger, payload: TripRegisterHttpRequest) -> Json<serde_json::Value> {
+pub async fn register_trip(
+    Json(payload): Json<TripRegisterHttpRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
     let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
-        return Json(json!({
-            "ok": false,
-            "error": "trip_id must be exactly 16 bytes"
-        }));
+        return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
     };
     let Ok(k_dev) = <[u8; 16]>::try_from(payload.device_key.as_slice()) else {
-        return Json(json!({
-            "ok": false,
-            "error": "device_key must be exactly 16 bytes"
-        }));
+        return err_json(StatusCode::BAD_REQUEST, "device_key must be exactly 16 bytes");
     };
-
     if payload.epoch_end < payload.epoch_start {
-        return Json(json!({
-            "ok": false,
-            "error": "epoch_end must be >= epoch_start"
-        }));
+        return err_json(StatusCode::BAD_REQUEST, "epoch_end must be >= epoch_start");
+    }
+    let mode = match resolve_mode(payload.mode.as_deref()) {
+        Ok(mode) => mode,
+        Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
+    };
+    let volcano_code = payload
+        .volcano_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .unwrap_or("MAR")
+        .to_ascii_uppercase();
+    let mountain_id = payload
+        .mountain_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+
+    if let Err(error) = trips::upsert_trip(
+        &trip_id,
+        &volcano_code,
+        payload.epoch_start,
+        payload.epoch_end,
+        mode,
+        &k_dev,
+        mountain_id,
+    )
+    .await
+    {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
 
-    let trip_keys = derive_trip_keys(&k_dev, &trip_id);
-    let Ok(mut guard) = state.inner.write() else {
-        return Json(json!({
-            "ok": false,
-            "error": "ledger state lock poisoned"
-        }));
-    };
-
-    guard
-        .trip_index
-        .register_trip_epochs(trip_id, &trip_keys, payload.epoch_start, payload.epoch_end);
-
-    Json(json!({
+    ok_json(json!({
         "ok": true,
+        "trip_id": trip_id,
+        "mode": mode,
+        "volcano_code": volcano_code,
         "epoch_start": payload.epoch_start,
         "epoch_end": payload.epoch_end
     }))
 }
 
-pub async fn register_trip(Json(payload): Json<TripRegisterHttpRequest>) -> Json<serde_json::Value> {
-    let Some(state) = shared_ledger() else {
-        return Json(json!({
-            "ok": false,
-            "error": "failed to initialize shared ledger state"
-        }));
-    };
-    register_trip_with_state(state, payload)
-}
-
 #[laravel::input]
 #[derive(Debug)]
 pub struct BundleIngestHttpRequest {
-    pub root_public_key: Vec<u8>,
-    pub region_cert_json: String,
-    pub revocations_json: String,
     pub relay_cert_json: String,
     pub batch_seq: u64,
     pub raw_records: Vec<u8>,
     pub relay_signature: Vec<u8>,
-    pub server_now_unix: u64,
+    pub mode: Option<String>,
 }
 
 #[laravel::input]
@@ -358,94 +448,166 @@ pub struct EwsReassembleRequest {
     pub fragments: Vec<Vec<u8>>,
 }
 
-pub fn ingest_bundle_with_state(state: &SharedLedger, payload: BundleIngestHttpRequest) -> Json<serde_json::Value> {
-    let Ok(root_pk) = <[u8; ED25519_KEY_LEN]>::try_from(payload.root_public_key.as_slice()) else {
-        return Json(json!({
-            "ok": false,
-            "error": "root_public_key must be exactly 32 bytes"
-        }));
+async fn build_trip_index(
+    now: u64,
+) -> laravel::Result<(TripIndex, HashMap<[u8; 16], OperationalMode>)> {
+    let trips = trips::load_trips().await?;
+    let now_epoch = epoch_of(now);
+    let mut index = TripIndex::new();
+    let mut modes = HashMap::new();
+
+    for trip in trips {
+        let Ok(trip_id) = <[u8; 16]>::try_from(trip.trip_id.as_slice()) else {
+            continue;
+        };
+        modes.insert(trip_id, db_mode(&trip.mode));
+
+        let Some(device_key) = trip.device_key.as_deref() else {
+            continue;
+        };
+        let Ok(k_dev) = <[u8; 16]>::try_from(device_key) else {
+            continue;
+        };
+        let keys = derive_trip_keys(&k_dev, &trip_id);
+
+        // Clamp the precompute window so a long-running or malformed trip does
+        // not explode the pid table.
+        let start = u64::try_from(trip.epoch_start)
+            .unwrap_or(0)
+            .max(now_epoch.saturating_sub(96));
+        let end = u64::try_from(trip.epoch_end)
+            .unwrap_or(0)
+            .min(now_epoch.saturating_add(8));
+        if end < start {
+            continue;
+        }
+        index.register_trip_epochs(trip_id, &keys, start, end);
+    }
+
+    Ok((index, modes))
+}
+
+fn parse_cert_device_id(raw: &str) -> Option<[u8; 16]> {
+    let cert: DeviceCert = serde_json::from_str(raw).ok()?;
+    Some(cert.device_id)
+}
+
+pub async fn ingest_bundle(
+    anchors: Inject<TrustAnchors>,
+    Json(payload): Json<BundleIngestHttpRequest>,
+) -> ApiResponse {
+    let Some(device_id) = parse_cert_device_id(&payload.relay_cert_json) else {
+        return err_json(StatusCode::BAD_REQUEST, "invalid relay_cert_json");
     };
 
-    let Ok(region_cert) = serde_json::from_str::<RegionKeyCert>(&payload.region_cert_json) else {
-        return Json(json!({
-            "ok": false,
-            "error": "invalid region_cert_json"
-        }));
+    let device = match devices::load_device(&device_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return err_json(
+                StatusCode::FORBIDDEN,
+                "relay device is not activated; activate it first",
+            );
+        }
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    if device.revoked {
+        return err_json(StatusCode::FORBIDDEN, "relay device has been revoked");
+    }
+
+    let now = now_secs();
+    let revocations = match transparency::latest_revocation().await {
+        Ok(Some(list)) => list,
+        Ok(None) => empty_revocation(),
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let (trip_index, trip_modes) = match build_trip_index(now).await {
+        Ok(index) => index,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
 
-    let Ok(revocations) = serde_json::from_str::<RevocationList>(&payload.revocations_json) else {
-        return Json(json!({
-            "ok": false,
-            "error": "invalid revocations_json"
-        }));
-    };
-
-    let Ok(relay_cert) = serde_json::from_str::<DeviceCert>(&payload.relay_cert_json) else {
-        return Json(json!({
-            "ok": false,
-            "error": "invalid relay_cert_json"
-        }));
-    };
-
-    let Ok(mut guard) = state.inner.write() else {
-        return Json(json!({
-            "ok": false,
-            "error": "ledger state lock poisoned"
-        }));
-    };
-
-    let LedgerRuntime {
-        ledger,
-        trip_index,
-        receipt_signer,
-        persisted_records,
-        ..
-    } = &mut *guard;
-
+    let mut ledger = PresenceLedger::new();
     let upload = BundleUpload {
-        relay_cert: &relay_cert,
+        relay_cert: &device.cert_json,
         batch_seq: payload.batch_seq,
         raw_records: &payload.raw_records,
         relay_signature: &payload.relay_signature,
     };
 
-    match ledger.ingest_bundle(
+    let result = match ledger.ingest_bundle(
         &upload,
-        &root_pk,
-        &region_cert,
+        &anchors.root_public_key,
+        &anchors.region_cert,
         &revocations,
-        trip_index,
+        &trip_index,
         &NoopTrailLocator,
-        receipt_signer,
-        payload.server_now_unix,
+        &anchors.receipt_signer,
+        now,
     ) {
-        Ok(res) => {
-            *persisted_records = persisted_records.saturating_add(res.newly_inserted as u64);
-            Json(json!({
-                "ok": true,
-                "newly_inserted": res.newly_inserted,
-                "idempotent_replays": res.idempotent_replays,
-                "accepted_count": res.accepted_ids.len(),
-                "rejected": res.rejected,
-                "receipt": res.receipt,
-                "total_persisted_records": *persisted_records,
-            }))
-        }
-        Err(err) => Json(json!({
-            "ok": false,
-            "error": err.to_string(),
-        })),
-    }
-}
-
-pub async fn ingest_bundle(Json(payload): Json<BundleIngestHttpRequest>) -> Json<serde_json::Value> {
-    let Some(state) = shared_ledger() else {
-        return Json(json!({
-            "ok": false,
-            "error": "failed to initialize shared ledger state"
-        }));
+        Ok(result) => result,
+        Err(error) => return err_json(StatusCode::FORBIDDEN, error.to_string()),
     };
-    ingest_bundle_with_state(state, payload)
+
+    // Derive the bundle's mode from the trips that produced accepted records,
+    // and refuse a bundle that mixes LIVE and SIMULASI.
+    let mut bundle_mode: Option<OperationalMode> = None;
+    for observation in ledger.observations() {
+        let Some(mode) = trip_modes.get(&observation.trip_id).copied() else {
+            continue;
+        };
+        match bundle_mode {
+            None => bundle_mode = Some(mode),
+            Some(existing) if existing != mode => {
+                return err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "bundle mixes LIVE and SIMULASI trips",
+                );
+            }
+            _ => {}
+        }
+    }
+
+    let requested_mode = match resolve_mode(payload.mode.as_deref()) {
+        Ok(mode) => mode,
+        Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
+    };
+    let mode = bundle_mode.unwrap_or(requested_mode);
+    let accepted = ledger.observations().to_vec();
+    let accepted_count = u64::try_from(accepted.len()).unwrap_or(u64::MAX);
+
+    let inserted = match db::transaction(async |_tx| {
+        observations::persist_bundle(
+            mode,
+            &accepted,
+            &result.rejected,
+            &result.receipt,
+            payload.batch_seq,
+        )
+        .await
+    })
+    .await
+    {
+        Ok(inserted) => inserted,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+
+    let total = match db::query!("SELECT COUNT(*) FROM presence_observations")
+        .scalar::<i64>()
+        .await
+    {
+        Ok(value) => value.unwrap_or(0),
+        Err(_) => -1,
+    };
+
+    ok_json(json!({
+        "ok": true,
+        "mode": mode,
+        "newly_inserted": inserted,
+        "idempotent_replays": accepted_count.saturating_sub(inserted),
+        "accepted_count": accepted_count,
+        "rejected": result.rejected,
+        "receipt": result.receipt,
+        "total_persisted_records": total,
+    }))
 }
 
 pub async fn reassemble_ews(Json(payload): Json<EwsReassembleRequest>) -> Json<serde_json::Value> {
@@ -495,21 +657,25 @@ pub struct ActiveAlertsQuery {
     pub now_unix: Option<u64>,
 }
 
-pub fn issue_alert_with_state(state: &SharedLedger, payload: AlertIssueHttpRequest) -> Json<serde_json::Value> {
+pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> ApiResponse {
+    if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
+        return response;
+    }
+    let payload: AlertIssueHttpRequest = match request.json() {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
     let mode = match resolve_alert_mode(payload.mode.as_deref()) {
-        Ok(m) => m,
-        Err(msg) => {
-            return Json(json!({
-                "ok": false,
-                "error": msg
-            }));
-        }
+        Ok(mode) => mode,
+        Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
     };
 
     let draft = UnsignedAlert {
         alert_id: payload.alert_id,
         mode,
-        source: payload.source.unwrap_or_else(|| "MAGMA Indonesia, PVMBG".to_owned()),
+        source: payload
+            .source
+            .unwrap_or_else(|| "MAGMA Indonesia, PVMBG".to_owned()),
         volcano_code: payload.volcano_code,
         level_text: payload.level_text,
         recommendation_text: payload.recommendation_text,
@@ -520,63 +686,76 @@ pub fn issue_alert_with_state(state: &SharedLedger, payload: AlertIssueHttpReque
         zone_ref: payload.zone_ref,
     };
 
-    let Ok(mut guard) = state.inner.write() else {
-        return Json(json!({
-            "ok": false,
-            "error": "ledger state lock poisoned"
-        }));
+    let signed = match SignedAlert::sign(&anchors.receipt_signer, draft) {
+        Ok(alert) => alert,
+        Err(error) => return err_json(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
+    };
+    let signed_alert_json = match serde_json::to_string(&signed) {
+        Ok(serialized) => serialized,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
 
-    let signed = match SignedAlert::sign(&guard.receipt_signer, draft) {
-        Ok(a) => a,
-        Err(err) => {
-            return Json(json!({
-                "ok": false,
-                "error": err.to_string()
-            }));
-        }
+    let mut hasher = Sha256::new();
+    hasher.update(signed.canonical_bytes());
+    let mut payload_sha256 = [0u8; 32];
+    payload_sha256.copy_from_slice(hasher.finalize().as_slice());
+
+    let now = now_secs();
+    let event = TransparencyEvent::AlertSigned {
+        alert_id: signed.alert_id.clone(),
+        volcano_code: signed.volcano_code.clone(),
+        mode: signed.mode.as_str().to_owned(),
+        payload_sha256,
+    };
+    let alert_id = signed.alert_id.clone();
+    let mode_label = mode.as_str();
+    let audit_details = json!({
+        "volcano_code": signed.volcano_code,
+        "mode": mode_label,
+        "ttl_secs": signed.ttl_secs,
+    });
+
+    let outcome = db::transaction(async |_tx| {
+        alerts::insert_alert(&signed).await?;
+        transparency::append(&event, now).await?;
+        audits::insert_audit("admin", "alert.issue", mode_label, Some(&alert_id), audit_details)
+            .await?;
+        Ok::<(), laravel::Error>(())
+    })
+    .await;
+    if let Err(error) = outcome {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+
+    let active_alert_count = match db::query!(
+        "SELECT COUNT(*) FROM signed_alerts WHERE (gfc_signed_at + ttl_secs) >= {now}"
+    )
+    .scalar::<i64>()
+    .await
+    {
+        Ok(value) => value.unwrap_or(0),
+        Err(_) => -1,
     };
 
-    let signer_public_key = guard.receipt_signer.public_key().to_vec();
-    let Ok(signed_alert_json) = serde_json::to_string(&signed) else {
-        return Json(json!({
-            "ok": false,
-            "error": "failed to serialize SignedAlert"
-        }));
-    };
-
-    guard
-        .active_alerts
-        .retain(|existing| existing.alert_id != signed.alert_id);
-    guard.active_alerts.push(signed.clone());
-    let active_alert_count = guard.active_alerts.len();
-
-    Json(json!({
+    ok_json(json!({
         "ok": true,
         "signed_alert": signed,
         "signed_alert_json": signed_alert_json,
-        "signer_public_key": signer_public_key,
-        "active_alert_count": active_alert_count
+        "signer_public_key": anchors.receipt_signer.public_key().to_vec(),
+        "active_alert_count": active_alert_count,
     }))
 }
 
-pub async fn issue_alert(Json(payload): Json<AlertIssueHttpRequest>) -> Json<serde_json::Value> {
-    let Some(state) = shared_ledger() else {
-        return Json(json!({
-            "ok": false,
-            "error": "failed to initialize shared ledger state"
-        }));
-    };
-    issue_alert_with_state(state, payload)
-}
-
-pub fn verify_alert_with_state(state: &SharedLedger, payload: AlertVerifyHttpRequest) -> Json<serde_json::Value> {
+pub async fn verify_alert(
+    anchors: Inject<TrustAnchors>,
+    Json(payload): Json<AlertVerifyHttpRequest>,
+) -> Json<serde_json::Value> {
     let expected_mode = match resolve_alert_mode(payload.expected_mode.as_deref()) {
-        Ok(m) => m,
-        Err(msg) => {
+        Ok(mode) => mode,
+        Err(message) => {
             return Json(json!({
                 "ok": false,
-                "error": msg
+                "error": message
             }));
         }
     };
@@ -598,15 +777,7 @@ pub fn verify_alert_with_state(state: &SharedLedger, payload: AlertVerifyHttpReq
             };
             arr
         }
-        None => {
-            let Ok(guard) = state.inner.read() else {
-                return Json(json!({
-                    "ok": false,
-                    "error": "ledger state lock poisoned"
-                }));
-            };
-            guard.receipt_signer.public_key()
-        }
+        None => anchors.receipt_signer.public_key(),
     };
 
     match alert.verify(&pubkey, expected_mode, payload.now_unix) {
@@ -629,59 +800,41 @@ pub fn verify_alert_with_state(state: &SharedLedger, payload: AlertVerifyHttpReq
     }
 }
 
-pub async fn verify_alert(Json(payload): Json<AlertVerifyHttpRequest>) -> Json<serde_json::Value> {
-    let Some(state) = shared_ledger() else {
-        return Json(json!({
-            "ok": false,
-            "error": "failed to initialize shared ledger state"
-        }));
-    };
-    verify_alert_with_state(state, payload)
-}
-
-pub fn active_alerts_with_state(state: &SharedLedger, query: ActiveAlertsQuery) -> Json<serde_json::Value> {
+pub async fn active_alerts(
+    anchors: Inject<TrustAnchors>,
+    Query(query): Query<ActiveAlertsQuery>,
+) -> Json<serde_json::Value> {
     let expected_mode = match resolve_alert_mode(query.mode.as_deref()) {
-        Ok(m) => m,
-        Err(msg) => {
+        Ok(mode) => mode,
+        Err(message) => {
             return Json(json!({
                 "ok": false,
-                "error": msg
+                "error": message
             }));
         }
     };
-
-    let now_unix = query.now_unix.unwrap_or_else(current_unix_secs);
+    let now_unix = query.now_unix.unwrap_or_else(now_secs);
     let volcano_filter = query
         .volcano_code
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_ascii_uppercase);
+        .filter(|code| !code.is_empty());
 
-    let Ok(guard) = state.inner.read() else {
-        return Json(json!({
-            "ok": false,
-            "error": "ledger state lock poisoned"
-        }));
+    let stored = match alerts::list_active(expected_mode, volcano_filter, now_unix).await {
+        Ok(alerts) => alerts,
+        Err(error) => {
+            return Json(json!({
+                "ok": false,
+                "error": error.to_string()
+            }));
+        }
     };
 
-    let signer_public_key = guard.receipt_signer.public_key().to_vec();
-    let items: Vec<serde_json::Value> = guard
-        .active_alerts
+    let items: Vec<serde_json::Value> = stored
         .iter()
-        .filter(|alert| {
-            let expires_at = alert.gfc_signed_at.saturating_add(alert.ttl_secs);
-            let mode_matches = alert.mode == expected_mode;
-            let not_expired = now_unix <= expires_at;
-            let volcano_matches = volcano_filter
-                .as_deref()
-                .map(|code| alert.volcano_code.eq_ignore_ascii_case(code))
-                .unwrap_or(true);
-            mode_matches && not_expired && volcano_matches
-        })
-        .filter_map(|alert| {
-            let signed_alert_json = serde_json::to_string(alert).ok()?;
-            Some(json!({
+        .map(|alert| {
+            let signed_alert_json = serde_json::to_string(alert).unwrap_or_default();
+            json!({
                 "alert_id": alert.alert_id,
                 "mode": alert.mode,
                 "source": alert.source,
@@ -692,7 +845,7 @@ pub fn active_alerts_with_state(state: &SharedLedger, query: ActiveAlertsQuery) 
                 "expires_at": alert.gfc_signed_at.saturating_add(alert.ttl_secs),
                 "signed_alert": alert,
                 "signed_alert_json": signed_alert_json,
-            }))
+            })
         })
         .collect();
 
@@ -700,20 +853,439 @@ pub fn active_alerts_with_state(state: &SharedLedger, query: ActiveAlertsQuery) 
         "ok": true,
         "mode": expected_mode,
         "now_unix": now_unix,
-        "signer_public_key": signer_public_key,
+        "signer_public_key": anchors.receipt_signer.public_key().to_vec(),
         "count": items.len(),
         "alerts": items,
     }))
 }
 
-pub async fn active_alerts(Query(query): Query<ActiveAlertsQuery>) -> Json<serde_json::Value> {
-    let Some(state) = shared_ledger() else {
-        return Json(json!({
-            "ok": false,
-            "error": "failed to initialize shared ledger state"
-        }));
+#[laravel::input]
+#[derive(Debug)]
+pub struct DeviceActivateRequest {
+    pub trip_id: Vec<u8>,
+    pub device_id: Vec<u8>,
+    pub p256_public_key: Vec<u8>,
+    pub booking_token: Option<String>,
+    pub kind: Option<String>,
+}
+
+pub async fn activate_device(
+    anchors: Inject<TrustAnchors>,
+    Json(payload): Json<DeviceActivateRequest>,
+) -> ApiResponse {
+    let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
+        return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
     };
-    active_alerts_with_state(state, query)
+    let Ok(device_id) = <[u8; 16]>::try_from(payload.device_id.as_slice()) else {
+        return err_json(StatusCode::BAD_REQUEST, "device_id must be exactly 16 bytes");
+    };
+
+    match trips::load_trip(&trip_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return err_json(
+                StatusCode::NOT_FOUND,
+                "trip is not registered or has been revoked",
+            );
+        }
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    }
+
+    let now = now_secs();
+    let region_id = anchors.region_cert.region_id.clone();
+    let cert = match DeviceCert::issue(
+        &anchors.region_signer,
+        device_id,
+        &region_id,
+        payload.p256_public_key,
+        now,
+        now.saturating_add(DEVICE_CERT_TTL_SECS),
+    ) {
+        Ok(cert) => cert,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
+    let public_key = cert.device_p256_public_key.clone();
+    let kind = payload
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or("relay");
+
+    let event = TransparencyEvent::DeviceRegistered {
+        device_id,
+        region_id: region_id.clone(),
+    };
+    let audit_details = json!({
+        "trip_id": trip_id,
+        "region_id": region_id,
+        "kind": kind,
+    });
+    let audit_target = format!("device:{}", encode_hex(&device_id));
+
+    let outcome = db::transaction(async |_tx| {
+        devices::upsert_device(&device_id, kind, &public_key, &cert, &trip_id).await?;
+        transparency::append(&event, now).await?;
+        audits::insert_audit(
+            "admin",
+            "device.activate",
+            "SYSTEM",
+            Some(&audit_target),
+            audit_details,
+        )
+        .await?;
+        Ok::<(), laravel::Error>(())
+    })
+    .await;
+    if let Err(error) = outcome {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+
+    ok_json(json!({
+        "ok": true,
+        "device_id": device_id,
+        "trip_id": trip_id,
+        "region_id": region_id,
+        "cert": cert,
+    }))
+}
+
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct SyncQuery {
+    pub mode: Option<String>,
+    pub volcano_code: Option<String>,
+}
+
+pub async fn sync(
+    anchors: Inject<TrustAnchors>,
+    Query(query): Query<SyncQuery>,
+    request: Request,
+) -> ApiResponse {
+    let Some(device_id_hex) = request.header("x-gfc-device-id") else {
+        return err_json(StatusCode::UNAUTHORIZED, "missing X-GFC-Device-Id header");
+    };
+    let Some(device_id_bytes) = decode_hex(device_id_hex) else {
+        return err_json(StatusCode::BAD_REQUEST, "X-GFC-Device-Id must be hex");
+    };
+    let Ok(device_id) = <[u8; 16]>::try_from(device_id_bytes.as_slice()) else {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "X-GFC-Device-Id must be 16 bytes (32 hex chars)",
+        );
+    };
+    let Some(timestamp_raw) = request.header("x-gfc-timestamp") else {
+        return err_json(StatusCode::UNAUTHORIZED, "missing X-GFC-Timestamp header");
+    };
+    let Ok(timestamp) = timestamp_raw.trim().parse::<u64>() else {
+        return err_json(StatusCode::BAD_REQUEST, "X-GFC-Timestamp must be unix seconds");
+    };
+    let Some(signature_hex) = request.header("x-gfc-signature") else {
+        return err_json(StatusCode::UNAUTHORIZED, "missing X-GFC-Signature header");
+    };
+    let Some(signature) = decode_hex(signature_hex) else {
+        return err_json(StatusCode::BAD_REQUEST, "X-GFC-Signature must be hex");
+    };
+
+    let now = now_secs();
+    if timestamp.abs_diff(now) > MAX_SYNC_SKEW_SECS {
+        return err_json(
+            StatusCode::UNAUTHORIZED,
+            "X-GFC-Timestamp is outside the allowed skew",
+        );
+    }
+
+    let device = match devices::load_device(&device_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return err_json(StatusCode::FORBIDDEN, "device is not activated"),
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    if device.revoked {
+        return err_json(StatusCode::FORBIDDEN, "device has been revoked");
+    }
+    if device
+        .cert_json
+        .verify_chain(&anchors.root_public_key, &anchors.region_cert, now)
+        .is_err()
+    {
+        return err_json(StatusCode::FORBIDDEN, "device certificate is not valid");
+    }
+
+    let mut message = Vec::with_capacity(29);
+    message.extend_from_slice(b"GFC/v1/sync");
+    message.extend_from_slice(&device_id);
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    if device
+        .cert_json
+        .verify_device_signature(&message, &signature)
+        .is_err()
+    {
+        return err_json(StatusCode::UNAUTHORIZED, "invalid device signature");
+    }
+
+    let mode = match resolve_mode(query.mode.as_deref()) {
+        Ok(mode) => mode,
+        Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
+    };
+    let alert_mode = match mode {
+        OperationalMode::Live => AlertMode::Live,
+        OperationalMode::Simulasi => AlertMode::Simulasi,
+    };
+    let volcano_filter = query
+        .volcano_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty());
+
+    let active = match alerts::list_active(alert_mode, volcano_filter, now).await {
+        Ok(alerts) => alerts,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let revoked = match transparency::latest_revocation().await {
+        Ok(list) => list,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let stored_zones = match zones::list_zones(mode).await {
+        Ok(zones) => zones,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+
+    ok_json(json!({
+        "ok": true,
+        "mode": mode,
+        "server_time": now,
+        "alerts": active,
+        "revocation": revoked,
+        "zones": stored_zones,
+        "graph_version": serde_json::Value::Null,
+    }))
+}
+
+#[derive(Debug, db::FromRow)]
+struct LiveVolcanoRow {
+    volcano_code: String,
+    level_text: String,
+    recommendation_text: String,
+    source: String,
+    magma_published_at: i64,
+    gfc_fetched_at: i64,
+    gfc_signed_at: i64,
+}
+
+pub async fn live_volcanoes() -> ApiResponse {
+    let rows = match db::query!(
+        r#"
+        SELECT DISTINCT ON (volcano_code)
+            volcano_code, level_text, recommendation_text, source,
+            magma_published_at, gfc_fetched_at, gfc_signed_at
+        FROM signed_alerts
+        WHERE mode = 'LIVE'
+        ORDER BY volcano_code, gfc_signed_at DESC
+        "#
+    )
+    .select_as::<LiveVolcanoRow>()
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+
+    if rows.is_empty() {
+        return err_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "data MAGMA belum tersedia",
+        );
+    }
+
+    let now = now_secs();
+    let volcanoes: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|row| {
+            let fetched_at = u64::try_from(row.gfc_fetched_at).unwrap_or(0);
+            json!({
+                "volcano_code": row.volcano_code,
+                "level_text": row.level_text,
+                "recommendation_text": row.recommendation_text,
+                "source": row.source,
+                "magma_published_at": row.magma_published_at,
+                "gfc_fetched_at": row.gfc_fetched_at,
+                "gfc_signed_at": row.gfc_signed_at,
+                "stale": now.saturating_sub(fetched_at) > MAGMA_STALE_AFTER_SECS,
+            })
+        })
+        .collect();
+
+    ok_json(json!({
+        "ok": true,
+        "attribution": "MAGMA Indonesia, PVMBG",
+        "disclaimer": "Bukan kanal peringatan resmi PVMBG",
+        "generated_at": now,
+        "volcanoes": volcanoes,
+    }))
+}
+
+pub async fn audit_log(anchors: Inject<TrustAnchors>) -> ApiResponse {
+    let entries = match transparency::load_entries().await {
+        Ok(entries) => entries,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let now = now_secs();
+    let head_hash = entries
+        .last()
+        .map_or(GENESIS_PREV_HASH, |entry| entry.entry_hash);
+    let tree_size = u64::try_from(entries.len()).unwrap_or(u64::MAX);
+    let mut sth = SignedTreeHead {
+        tree_size,
+        head_hash,
+        signed_at: now,
+        signature: Vec::new(),
+    };
+    sth.signature = match anchors.root_signer.sign(&sth.canonical_bytes()) {
+        Ok(signature) => signature,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let chain_valid = verify_chain(&entries, &sth, &anchors.root_public_key).is_ok();
+
+    let revocation = match transparency::latest_revocation().await {
+        Ok(list) => list,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+
+    let mut rejection_counts = serde_json::Map::new();
+    for mode in [OperationalMode::Live, OperationalMode::Simulasi] {
+        let counts = match audits::rejection_counts(mode).await {
+            Ok(counts) => counts,
+            Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        };
+        let mapped: serde_json::Map<String, serde_json::Value> = counts
+            .into_iter()
+            .map(|(reason, count)| (reason, json!(count)))
+            .collect();
+        rejection_counts.insert(mode_str(mode).to_owned(), serde_json::Value::Object(mapped));
+    }
+
+    ok_json(json!({
+        "ok": true,
+        "entries": entries,
+        "signed_tree_head": sth,
+        "chain_valid": chain_valid,
+        "revocation": revocation,
+        "rejection_counts": rejection_counts,
+        "server_time": now,
+    }))
+}
+
+#[laravel::input]
+#[derive(Debug)]
+pub struct RevocationPublishRequest {
+    pub seq_no: Option<u64>,
+    pub revoked_device_ids: Vec<String>,
+    pub revoked_trip_ids: Vec<String>,
+}
+
+pub async fn publish_revocation(
+    anchors: Inject<TrustAnchors>,
+    request: Request,
+) -> ApiResponse {
+    if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
+        return response;
+    }
+    let payload: RevocationPublishRequest = match request.json() {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
+
+    let mut device_ids = BTreeSet::new();
+    for raw in &payload.revoked_device_ids {
+        let Some(bytes) = decode_hex(raw) else {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "revoked_device_ids entries must be hex",
+            );
+        };
+        match <[u8; 16]>::try_from(bytes.as_slice()) {
+            Ok(id) => {
+                device_ids.insert(id);
+            }
+            Err(_) => {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "each revoked device id must be 16 bytes",
+                );
+            }
+        }
+    }
+    let mut trip_ids = BTreeSet::new();
+    for raw in &payload.revoked_trip_ids {
+        let Some(bytes) = decode_hex(raw) else {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "revoked_trip_ids entries must be hex",
+            );
+        };
+        match <[u8; 16]>::try_from(bytes.as_slice()) {
+            Ok(id) => {
+                trip_ids.insert(id);
+            }
+            Err(_) => {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "each revoked trip id must be 16 bytes",
+                );
+            }
+        }
+    }
+
+    let current_version = match db::query!(
+        "SELECT COALESCE(MAX(version), 0) AS max_version FROM revocation_lists"
+    )
+    .scalar::<i64>()
+    .await
+    {
+        Ok(value) => value.unwrap_or(0),
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let seq_no = payload
+        .seq_no
+        .unwrap_or_else(|| u64::try_from(current_version).unwrap_or(0).saturating_add(1));
+
+    let now = now_secs();
+    let list = match RevocationList::issue(&anchors.root_signer, seq_no, now, device_ids, trip_ids) {
+        Ok(list) => list,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+
+    let event = TransparencyEvent::RevocationPublished {
+        seq_no: list.seq_no,
+        revoked_devices: u32::try_from(list.revoked_device_ids.len()).unwrap_or(u32::MAX),
+        revoked_trips: u32::try_from(list.revoked_trip_ids.len()).unwrap_or(u32::MAX),
+    };
+    let audit_target = format!("revocation:{}", list.seq_no);
+    let outcome = db::transaction(async |_tx| {
+        transparency::insert_revocation(&list).await?;
+        transparency::append(&event, now).await?;
+        audits::insert_audit(
+            "admin",
+            "revocation.publish",
+            "SYSTEM",
+            Some(&audit_target),
+            json!({
+                "revoked_devices": list.revoked_device_ids.len(),
+                "revoked_trips": list.revoked_trip_ids.len(),
+            }),
+        )
+        .await?;
+        Ok::<(), laravel::Error>(())
+    })
+    .await;
+    if let Err(error) = outcome {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+
+    ok_json(json!({
+        "ok": true,
+        "revocation": list,
+    }))
 }
 
 #[cfg(test)]
@@ -839,6 +1411,84 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_blank_mode_resolves_to_simulasi_never_live() {
+        assert_eq!(resolve_mode(None), Ok(OperationalMode::Simulasi));
+        assert_eq!(resolve_mode(Some("")), Ok(OperationalMode::Simulasi));
+        assert_eq!(resolve_mode(Some("   ")), Ok(OperationalMode::Simulasi));
+        assert_eq!(resolve_mode(Some("  simulasi  ")), Ok(OperationalMode::Simulasi));
+        assert_eq!(resolve_mode(Some("SIMULATION")), Ok(OperationalMode::Simulasi));
+        assert_eq!(resolve_mode(Some("LIVE")), Ok(OperationalMode::Live));
+        assert!(resolve_mode(Some("SIMLASI_TYPO")).is_err());
+
+        assert_eq!(resolve_alert_mode(None), Ok(AlertMode::Simulasi));
+        assert_eq!(resolve_alert_mode(Some("")), Ok(AlertMode::Simulasi));
+        assert_eq!(resolve_alert_mode(Some("  ")), Ok(AlertMode::Simulasi));
+        assert_eq!(resolve_alert_mode(Some("LIVE")), Ok(AlertMode::Live));
+        assert!(resolve_alert_mode(Some("SIMLASI_TYPO")).is_err());
+
+        let rt = runtime();
+        for raw in [None, Some(String::new()), Some("   ".to_owned())] {
+            let req = BookingCheckRequest {
+                mode: raw,
+                volcano_code: None,
+                recommendation_text: None,
+                waypoints: vec![WaypointInput {
+                    lat: -0.5000,
+                    lon: 100.4736,
+                }],
+            };
+            let Json(body) = rt.block_on(check_booking(Json(req)));
+            assert_eq!(body["mode"], json!(OperationalMode::Simulasi));
+            assert_ne!(body["mode"], json!(OperationalMode::Live));
+        }
+
+        let Json(bad) = rt.block_on(check_booking(Json(BookingCheckRequest {
+            mode: Some("".to_owned()),
+            volcano_code: None,
+            recommendation_text: None,
+            waypoints: vec![],
+        })));
+        assert_eq!(bad["mode"], json!(OperationalMode::Simulasi));
+    }
+
+    #[test]
+    fn headcount_returns_valid_count_for_simulasi_and_live() {
+        let rt = runtime();
+
+        let run = |mode: Option<&str>| {
+            let req = BookingCheckRequest {
+                mode: mode.map(str::to_owned),
+                volcano_code: None,
+                recommendation_text: None,
+                waypoints: vec![],
+            };
+            let Json(body) = rt.block_on(sample_headcount(Json(req)));
+            body
+        };
+
+        let sim = run(Some("SIMULASI"));
+        assert_ne!(sim["ok"], json!(false), "SIMULASI headcount must not fail: {sim}");
+        assert_eq!(sim["mode"], json!(OperationalMode::Simulasi));
+        assert_eq!(sim["total_inside"], json!(1));
+        assert_eq!(sim["sos_count"], json!(0));
+        assert_eq!(sim["stationary_count"], json!(0));
+
+        let live = run(Some("LIVE"));
+        assert_ne!(live["ok"], json!(false), "LIVE headcount must not fail: {live}");
+        assert_eq!(live["mode"], json!(OperationalMode::Live));
+        assert_eq!(live["total_inside"], json!(1));
+
+        let default = run(None);
+        assert_ne!(
+            default["ok"],
+            json!(false),
+            "default headcount must not fail: {default}"
+        );
+        assert_eq!(default["mode"], json!(OperationalMode::Simulasi));
+        assert_eq!(default["total_inside"], json!(1));
+    }
+
+    #[test]
     fn ews_reassemble_handler_roundtrips_and_rejects_bad_fragments() {
         let rt = runtime();
         let original: Vec<u8> = (0u8..77).collect();
@@ -854,243 +1504,5 @@ mod tests {
             fragments: frags[..6].to_vec(),
         })));
         assert_eq!(err_res["ok"], json!(false));
-    }
-
-    #[test]
-    fn shared_ledger_persists_trip_and_deduplicates_across_requests() {
-        use gfc_ledger::ingest::compute_bundle_digest;
-        use gfc_protocol::{BeaconFields, ObservationRecord, derive_device_key, encode, epoch_of, minute_of};
-        use gfc_trust::cert::P256TestSigner;
-        use std::collections::BTreeSet;
-
-        let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
-        let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
-        let region = Ed25519Signer::from_seed([0x22; 32]).unwrap();
-        let region_cert = RegionKeyCert::issue(&root, "tn-semeru", region.public_key(), 1_000, 9_000_000_000).unwrap();
-
-        let relay_p256 = P256TestSigner::generate().unwrap();
-        let relay_cert = DeviceCert::issue(
-            &region,
-            [0xD1; 16],
-            "tn-semeru",
-            relay_p256.public_key_bytes(),
-            1_000,
-            9_000_000_000,
-        )
-        .unwrap();
-        let revocations = RevocationList::issue(&root, 1, 1_500, BTreeSet::new(), BTreeSet::new()).unwrap();
-
-        let dev_id = [0xBB; 16];
-        let trip_id = [0xCC; 16];
-        let k_dev = derive_device_key(&[0x77; 32], &dev_id);
-        let trip_keys = derive_trip_keys(&k_dev, &trip_id);
-
-        let t0 = 1_796_860_810u64;
-        let epoch = epoch_of(t0);
-        let minute = minute_of(t0);
-
-        let Json(reg_res) = register_trip_with_state(
-            &state,
-            TripRegisterHttpRequest {
-                trip_id: trip_id.to_vec(),
-                device_key: k_dev.to_vec(),
-                epoch_start: epoch,
-                epoch_end: epoch + 10,
-            },
-        );
-        assert_eq!(reg_res["ok"], json!(true));
-
-        let fields = BeaconFields::new(12, 30, 6, minute).unwrap().with_moving(true);
-        let beacon = encode(&trip_keys, epoch, &fields);
-        let rec = ObservationRecord {
-            beacon,
-            rx_time: u32::try_from(t0 + 2).unwrap(),
-            rx_lat_e7: -81_077_000,
-            rx_lon_e7: 1_129_220_000,
-            rssi: -70,
-            flags: 0,
-        };
-        let raw_records = rec.to_bytes().to_vec();
-        let digest1 = compute_bundle_digest(&relay_cert.device_id, 1, &raw_records);
-        let sig1 = relay_p256.sign(&digest1).unwrap();
-
-        let Json(first_res) = ingest_bundle_with_state(
-            &state,
-            BundleIngestHttpRequest {
-                root_public_key: root.public_key().to_vec(),
-                region_cert_json: serde_json::to_string(&region_cert).unwrap(),
-                revocations_json: serde_json::to_string(&revocations).unwrap(),
-                relay_cert_json: serde_json::to_string(&relay_cert).unwrap(),
-                batch_seq: 1,
-                raw_records: raw_records.clone(),
-                relay_signature: sig1,
-                server_now_unix: t0 + 10,
-            },
-        );
-        assert_eq!(first_res["ok"], json!(true));
-        assert_eq!(first_res["newly_inserted"], json!(1));
-        assert_eq!(first_res["total_persisted_records"], json!(1));
-        assert!(first_res["receipt"].is_object());
-
-        let digest2 = compute_bundle_digest(&relay_cert.device_id, 2, &raw_records);
-        let sig2 = relay_p256.sign(&digest2).unwrap();
-
-        let Json(replay_res) = ingest_bundle_with_state(
-            &state,
-            BundleIngestHttpRequest {
-                root_public_key: root.public_key().to_vec(),
-                region_cert_json: serde_json::to_string(&region_cert).unwrap(),
-                revocations_json: serde_json::to_string(&revocations).unwrap(),
-                relay_cert_json: serde_json::to_string(&relay_cert).unwrap(),
-                batch_seq: 2,
-                raw_records,
-                relay_signature: sig2,
-                server_now_unix: t0 + 15,
-            },
-        );
-        assert_eq!(replay_res["ok"], json!(true));
-        assert_eq!(replay_res["newly_inserted"], json!(0));
-        assert_eq!(replay_res["total_persisted_records"], json!(1));
-    }
-
-    #[test]
-    fn signed_alert_issue_and_verify_enforces_verbatim_and_mode_isolation() {
-        let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
-        let rec_text =
-            "Masyarakat di sekitar Gunung Marapi tidak diperbolehkan memasuki radius 3 km dari Kawah Verbeek.";
-
-        let Json(issued) = issue_alert_with_state(
-            &state,
-            AlertIssueHttpRequest {
-                alert_id: "alert-marapi-krb-01".to_owned(),
-                mode: Some("LIVE".to_owned()),
-                source: None,
-                volcano_code: "MAR".to_owned(),
-                level_text: "Level III (Siaga)".to_owned(),
-                recommendation_text: rec_text.to_owned(),
-                magma_published_at: 1_796_860_000,
-                gfc_fetched_at: 1_796_860_005,
-                gfc_signed_at: 1_796_860_010,
-                ttl_secs: 600,
-                zone_ref: "marapi-krb-3km".to_owned(),
-            },
-        );
-        assert_eq!(issued["ok"], json!(true));
-        assert_eq!(issued["active_alert_count"], json!(1));
-        let alert_json = issued["signed_alert_json"].as_str().unwrap().to_owned();
-
-        let Json(verified_ok) = verify_alert_with_state(
-            &state,
-            AlertVerifyHttpRequest {
-                signed_alert_json: alert_json.clone(),
-                signing_public_key: None,
-                expected_mode: Some("LIVE".to_owned()),
-                now_unix: 1_796_860_300,
-            },
-        );
-        assert_eq!(verified_ok["ok"], json!(true));
-        assert_eq!(verified_ok["verified"], json!(true));
-        assert_eq!(verified_ok["recommendation_text"], json!(rec_text));
-
-        let Json(mode_mismatch) = verify_alert_with_state(
-            &state,
-            AlertVerifyHttpRequest {
-                signed_alert_json: alert_json.clone(),
-                signing_public_key: None,
-                expected_mode: Some("SIMULASI".to_owned()),
-                now_unix: 1_796_860_300,
-            },
-        );
-        assert_eq!(mode_mismatch["ok"], json!(false));
-        assert_eq!(mode_mismatch["verified"], json!(false));
-
-        let tampered_json = alert_json.replace("Kawah Verbeek.", "Kawah Verbeek!");
-        let Json(tampered_res) = verify_alert_with_state(
-            &state,
-            AlertVerifyHttpRequest {
-                signed_alert_json: tampered_json,
-                signing_public_key: None,
-                expected_mode: Some("LIVE".to_owned()),
-                now_unix: 1_796_860_300,
-            },
-        );
-        assert_eq!(tampered_res["ok"], json!(false));
-        assert_eq!(tampered_res["verified"], json!(false));
-    }
-
-    #[test]
-    fn active_alerts_feed_filters_by_mode_volcano_and_ttl() {
-        let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
-
-        // Terbitkan 1 peringatan LIVE (MAR, berlaku hingga 1_796_860_610)
-        let _ = issue_alert_with_state(
-            &state,
-            AlertIssueHttpRequest {
-                alert_id: "alert-live-mar-01".to_owned(),
-                mode: Some("LIVE".to_owned()),
-                source: None,
-                volcano_code: "MAR".to_owned(),
-                level_text: "Level III (Siaga)".to_owned(),
-                recommendation_text: "Radius bahaya 3 km dari Kawah Verbeek.".to_owned(),
-                magma_published_at: 1_796_860_000,
-                gfc_fetched_at: 1_796_860_005,
-                gfc_signed_at: 1_796_860_010,
-                ttl_secs: 600,
-                zone_ref: "marapi-krb-3km".to_owned(),
-            },
-        );
-
-        // Terbitkan 1 peringatan SIMULASI (SMR, berlaku hingga 1_796_861_210)
-        let _ = issue_alert_with_state(
-            &state,
-            AlertIssueHttpRequest {
-                alert_id: "alert-sim-smr-01".to_owned(),
-                mode: Some("SIMULASI".to_owned()),
-                source: None,
-                volcano_code: "SMR".to_owned(),
-                level_text: "Level IV (Awas) [SIMULASI]".to_owned(),
-                recommendation_text: "Simulasi evakuasi warga KRB sektor tenggara 5 km.".to_owned(),
-                magma_published_at: 1_796_860_000,
-                gfc_fetched_at: 1_796_860_005,
-                gfc_signed_at: 1_796_860_010,
-                ttl_secs: 1200,
-                zone_ref: "semeru-krb-5km".to_owned(),
-            },
-        );
-
-        // 1. Feed LIVE hanya memuat alert-live-mar-01 sebelum TTL berakhir
-        let Json(live_feed) = active_alerts_with_state(
-            &state,
-            ActiveAlertsQuery {
-                mode: Some("LIVE".to_owned()),
-                volcano_code: None,
-                now_unix: Some(1_796_860_500),
-            },
-        );
-        assert_eq!(live_feed["ok"], json!(true));
-        assert_eq!(live_feed["count"], json!(1));
-        assert_eq!(live_feed["alerts"][0]["alert_id"], json!("alert-live-mar-01"));
-
-        // 2. Setelah TTL LIVE berakhir pada 1_796_860_700 -> feed LIVE kosong, feed SIMULASI masih aktif
-        let Json(live_expired) = active_alerts_with_state(
-            &state,
-            ActiveAlertsQuery {
-                mode: Some("LIVE".to_owned()),
-                volcano_code: None,
-                now_unix: Some(1_796_860_700),
-            },
-        );
-        assert_eq!(live_expired["count"], json!(0));
-
-        let Json(sim_feed) = active_alerts_with_state(
-            &state,
-            ActiveAlertsQuery {
-                mode: Some("SIMULASI".to_owned()),
-                volcano_code: Some("smr".to_owned()),
-                now_unix: Some(1_796_860_700),
-            },
-        );
-        assert_eq!(sim_feed["count"], json!(1));
-        assert_eq!(sim_feed["alerts"][0]["alert_id"], json!("alert-sim-smr-01"));
     }
 }

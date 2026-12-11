@@ -12,6 +12,19 @@ pub fn configure() -> ApplicationBuilder {
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
+            ("GFC_ADMIN_TOKEN", "test-admin-token"),
+            (
+                "GFC_ROOT_SEED",
+                "1111111111111111111111111111111111111111111111111111111111111111",
+            ),
+            (
+                "GFC_REGION_SEED",
+                "2222222222222222222222222222222222222222222222222222222222222222",
+            ),
+            (
+                "GFC_RECEIPT_SEED",
+                "3333333333333333333333333333333333333333333333333333333333333333",
+            ),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
@@ -25,5 +38,4 @@ pub fn configure() -> ApplicationBuilder {
             ("SMS_SENDER", "log"),
             ("WORKFLOW_STORE", "memory"),
         ])
-        .refresh_database()
 }

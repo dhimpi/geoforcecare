@@ -1,13 +1,13 @@
 use laravel::db::{self, Transaction};
 
-pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // 1. Aktifkan ekstensi PostGIS untuk tipe geography(Point, 4326) & kueri radius
-    db::query!("CREATE EXTENSION IF NOT EXISTS postgis")
+    db::query!(tx, "CREATE EXTENSION IF NOT EXISTS postgis")
         .statement()
         .await?;
 
     // 2. Tabel registrasi trip pendaki & rentang epoch aktif
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS trips (
             trip_id BYTEA PRIMARY KEY CHECK (octet_length(trip_id) = 16),
@@ -24,7 +24,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     // 3. Tabel observasi kehadiran pendaki (27-byte BLE relay) dengan indeks spasial GIST
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS presence_observations (
             id BIGSERIAL PRIMARY KEY,
@@ -44,20 +44,20 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    db::query!(
+    db::query!(tx, 
         "CREATE INDEX IF NOT EXISTS idx_presence_observations_geog ON presence_observations USING GIST (location)"
     )
     .statement()
     .await?;
 
-    db::query!(
+    db::query!(tx, 
         "CREATE INDEX IF NOT EXISTS idx_presence_observations_trip_time ON presence_observations (trip_id, rx_time DESC)"
     )
     .statement()
     .await?;
 
     // 4. Tabel tanda terima kriptografis (CustodyReceipt Merkle)
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS custody_receipts (
             id BIGSERIAL PRIMARY KEY,
@@ -77,7 +77,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     // 5. Tabel peringatan dini bertanda tangan Ed25519 (SignedAlert) & 7x11 fragmen BLE
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS signed_alerts (
             alert_id VARCHAR(128) PRIMARY KEY,
@@ -100,13 +100,13 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    db::query!(
+    db::query!(tx, 
         "CREATE INDEX IF NOT EXISTS idx_signed_alerts_mode_volcano ON signed_alerts (mode, volcano_code, gfc_signed_at DESC)"
     )
     .statement()
     .await?;
 
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS alert_fragments (
             alert_id VARCHAR(128) NOT NULL REFERENCES signed_alerts(alert_id) ON DELETE CASCADE,
@@ -120,7 +120,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     // 6. Tabel daftar pencabutan monotonik dengan trigger anti-downgrade
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS revocation_lists (
             version BIGINT PRIMARY KEY CHECK (version >= 1),
@@ -134,7 +134,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE OR REPLACE FUNCTION enforce_monotonic_revocation_version()
         RETURNS TRIGGER AS $$
@@ -153,11 +153,11 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    db::query!("DROP TRIGGER IF EXISTS trg_revocation_lists_monotonic ON revocation_lists")
+    db::query!(tx, "DROP TRIGGER IF EXISTS trg_revocation_lists_monotonic ON revocation_lists")
         .statement()
         .await?;
 
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TRIGGER trg_revocation_lists_monotonic
             BEFORE INSERT ON revocation_lists
@@ -169,7 +169,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     // 7. Tabel status polling MAGMA & log audit penerbitan/persetujuan
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS magma_poll_state (
             volcano_code VARCHAR(16) PRIMARY KEY,
@@ -184,7 +184,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    db::query!(
+    db::query!(tx, 
         r#"
         CREATE TABLE IF NOT EXISTS audit_log (
             id BIGSERIAL PRIMARY KEY,
