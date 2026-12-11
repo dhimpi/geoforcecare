@@ -6,6 +6,7 @@ use gfc_exposure::zone::OfficialZone;
 use gfc_exposure::{LatLon, OperationalMode};
 use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
 use gfc_protocol::{derive_trip_keys, reassemble_ews_fragments};
+use gfc_trust::alert::{AlertMode, SignedAlert, UnsignedAlert};
 use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN, Ed25519Signer, RegionKeyCert};
 use gfc_trust::revocation::RevocationList;
 use laravel::prelude::*;
@@ -19,6 +20,7 @@ pub struct LedgerRuntime {
     pub trip_index: TripIndex,
     pub receipt_signer: Ed25519Signer,
     pub persisted_records: u64,
+    pub active_alerts: Vec<SignedAlert>,
 }
 
 impl LedgerRuntime {
@@ -28,6 +30,7 @@ impl LedgerRuntime {
             trip_index: TripIndex::new(),
             receipt_signer: Ed25519Signer::from_seed(seed)?,
             persisted_records: 0,
+            active_alerts: Vec::new(),
         })
     }
 }
@@ -45,10 +48,11 @@ impl SharedLedger {
     }
 
     pub fn persisted_record_count(&self) -> u64 {
-        self.inner
-            .read()
-            .map(|guard| guard.persisted_records)
-            .unwrap_or(0)
+        self.inner.read().map(|guard| guard.persisted_records).unwrap_or(0)
+    }
+
+    pub fn active_alert_count(&self) -> usize {
+        self.inner.read().map(|guard| guard.active_alerts.len()).unwrap_or(0)
     }
 }
 
@@ -97,6 +101,14 @@ fn resolve_mode(raw: Option<&str>) -> Result<OperationalMode, &'static str> {
     }
 }
 
+fn resolve_alert_mode(raw: Option<&str>) -> Result<AlertMode, &'static str> {
+    match raw.map(str::trim).map(str::to_ascii_uppercase).as_deref() {
+        None | Some("") | Some("LIVE") => Ok(AlertMode::Live),
+        Some("SIMULASI") | Some("SIMULATION") => Ok(AlertMode::Simulasi),
+        Some(_) => Err("invalid alert mode; expected LIVE or SIMULASI"),
+    }
+}
+
 fn parse_waypoints(waypoints: &[WaypointInput]) -> Result<Vec<LatLon>, &'static str> {
     if waypoints.len() > MAX_WAYPOINTS {
         return Err("too many waypoints; maximum allowed is 1000");
@@ -127,9 +139,8 @@ fn default_crater() -> LatLon {
 }
 
 pub async fn status() -> Json<serde_json::Value> {
-    let persisted_records = shared_ledger()
-        .map(SharedLedger::persisted_record_count)
-        .unwrap_or(0);
+    let persisted_records = shared_ledger().map(SharedLedger::persisted_record_count).unwrap_or(0);
+    let active_alerts = shared_ledger().map(SharedLedger::active_alert_count).unwrap_or(0);
 
     Json(json!({
         "service": "geoforcecare-backend",
@@ -143,7 +154,8 @@ pub async fn status() -> Json<serde_json::Value> {
             "gfc-sim"
         ],
         "mode_isolation": ["LIVE", "SIMULASI"],
-        "persisted_ledger_records": persisted_records
+        "persisted_ledger_records": persisted_records,
+        "active_signed_alerts": active_alerts
     }))
 }
 
@@ -171,8 +183,7 @@ pub async fn check_booking(Json(payload): Json<BookingCheckRequest>) -> Json<ser
 
     let volcano_code = payload.volcano_code.unwrap_or_else(|| "MAR".to_owned());
     let recommendation_text = payload.recommendation_text.unwrap_or_else(|| {
-        "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek)."
-            .to_owned()
+        "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek).".to_owned()
     });
 
     let zone = OfficialZone::from_magma_recommendation(
@@ -218,8 +229,7 @@ pub async fn sample_headcount(Json(payload): Json<BookingCheckRequest>) -> Json<
 
     let volcano_code = payload.volcano_code.unwrap_or_else(|| "MAR".to_owned());
     let recommendation_text = payload.recommendation_text.unwrap_or_else(|| {
-        "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek)."
-            .to_owned()
+        "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek).".to_owned()
     });
 
     let zone = OfficialZone::from_magma_recommendation(
@@ -271,10 +281,7 @@ pub struct TripRegisterHttpRequest {
     pub epoch_end: u64,
 }
 
-pub fn register_trip_with_state(
-    state: &SharedLedger,
-    payload: TripRegisterHttpRequest,
-) -> Json<serde_json::Value> {
+pub fn register_trip_with_state(state: &SharedLedger, payload: TripRegisterHttpRequest) -> Json<serde_json::Value> {
     let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
         return Json(json!({
             "ok": false,
@@ -343,10 +350,7 @@ pub struct EwsReassembleRequest {
     pub fragments: Vec<Vec<u8>>,
 }
 
-pub fn ingest_bundle_with_state(
-    state: &SharedLedger,
-    payload: BundleIngestHttpRequest,
-) -> Json<serde_json::Value> {
+pub fn ingest_bundle_with_state(state: &SharedLedger, payload: BundleIngestHttpRequest) -> Json<serde_json::Value> {
     let Ok(root_pk) = <[u8; ED25519_KEY_LEN]>::try_from(payload.root_public_key.as_slice()) else {
         return Json(json!({
             "ok": false,
@@ -387,6 +391,7 @@ pub fn ingest_bundle_with_state(
         trip_index,
         receipt_signer,
         persisted_records,
+        ..
     } = &mut *guard;
 
     let upload = BundleUpload {
@@ -449,6 +454,175 @@ pub async fn reassemble_ews(Json(payload): Json<EwsReassembleRequest>) -> Json<s
     }
 }
 
+#[laravel::input]
+#[derive(Debug)]
+pub struct AlertIssueHttpRequest {
+    pub alert_id: String,
+    pub mode: Option<String>,
+    pub source: Option<String>,
+    pub volcano_code: String,
+    pub level_text: String,
+    pub recommendation_text: String,
+    pub magma_published_at: u64,
+    pub gfc_fetched_at: u64,
+    pub gfc_signed_at: u64,
+    pub ttl_secs: u64,
+    pub zone_ref: String,
+}
+
+#[laravel::input]
+#[derive(Debug)]
+pub struct AlertVerifyHttpRequest {
+    pub signed_alert_json: String,
+    pub signing_public_key: Option<Vec<u8>>,
+    pub expected_mode: Option<String>,
+    pub now_unix: u64,
+}
+
+pub fn issue_alert_with_state(state: &SharedLedger, payload: AlertIssueHttpRequest) -> Json<serde_json::Value> {
+    let mode = match resolve_alert_mode(payload.mode.as_deref()) {
+        Ok(m) => m,
+        Err(msg) => {
+            return Json(json!({
+                "ok": false,
+                "error": msg
+            }));
+        }
+    };
+
+    let draft = UnsignedAlert {
+        alert_id: payload.alert_id,
+        mode,
+        source: payload.source.unwrap_or_else(|| "MAGMA Indonesia, PVMBG".to_owned()),
+        volcano_code: payload.volcano_code,
+        level_text: payload.level_text,
+        recommendation_text: payload.recommendation_text,
+        magma_published_at: payload.magma_published_at,
+        gfc_fetched_at: payload.gfc_fetched_at,
+        gfc_signed_at: payload.gfc_signed_at,
+        ttl_secs: payload.ttl_secs,
+        zone_ref: payload.zone_ref,
+    };
+
+    let Ok(mut guard) = state.inner.write() else {
+        return Json(json!({
+            "ok": false,
+            "error": "ledger state lock poisoned"
+        }));
+    };
+
+    let signed = match SignedAlert::sign(&guard.receipt_signer, draft) {
+        Ok(a) => a,
+        Err(err) => {
+            return Json(json!({
+                "ok": false,
+                "error": err.to_string()
+            }));
+        }
+    };
+
+    let signer_public_key = guard.receipt_signer.public_key().to_vec();
+    let Ok(signed_alert_json) = serde_json::to_string(&signed) else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to serialize SignedAlert"
+        }));
+    };
+
+    guard
+        .active_alerts
+        .retain(|existing| existing.alert_id != signed.alert_id);
+    guard.active_alerts.push(signed.clone());
+    let active_alert_count = guard.active_alerts.len();
+
+    Json(json!({
+        "ok": true,
+        "signed_alert": signed,
+        "signed_alert_json": signed_alert_json,
+        "signer_public_key": signer_public_key,
+        "active_alert_count": active_alert_count
+    }))
+}
+
+pub async fn issue_alert(Json(payload): Json<AlertIssueHttpRequest>) -> Json<serde_json::Value> {
+    let Some(state) = shared_ledger() else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to initialize shared ledger state"
+        }));
+    };
+    issue_alert_with_state(state, payload)
+}
+
+pub fn verify_alert_with_state(state: &SharedLedger, payload: AlertVerifyHttpRequest) -> Json<serde_json::Value> {
+    let expected_mode = match resolve_alert_mode(payload.expected_mode.as_deref()) {
+        Ok(m) => m,
+        Err(msg) => {
+            return Json(json!({
+                "ok": false,
+                "error": msg
+            }));
+        }
+    };
+
+    let Ok(alert) = serde_json::from_str::<SignedAlert>(&payload.signed_alert_json) else {
+        return Json(json!({
+            "ok": false,
+            "error": "invalid signed_alert_json"
+        }));
+    };
+
+    let pubkey: [u8; ED25519_KEY_LEN] = match payload.signing_public_key {
+        Some(bytes) => {
+            let Ok(arr) = <[u8; ED25519_KEY_LEN]>::try_from(bytes.as_slice()) else {
+                return Json(json!({
+                    "ok": false,
+                    "error": "signing_public_key must be exactly 32 bytes"
+                }));
+            };
+            arr
+        }
+        None => {
+            let Ok(guard) = state.inner.read() else {
+                return Json(json!({
+                    "ok": false,
+                    "error": "ledger state lock poisoned"
+                }));
+            };
+            guard.receipt_signer.public_key()
+        }
+    };
+
+    match alert.verify(&pubkey, expected_mode, payload.now_unix) {
+        Ok(()) => Json(json!({
+            "ok": true,
+            "verified": true,
+            "alert_id": alert.alert_id,
+            "mode": alert.mode,
+            "volcano_code": alert.volcano_code,
+            "level_text": alert.level_text,
+            "recommendation_text": alert.recommendation_text,
+            "zone_ref": alert.zone_ref,
+            "expires_at": alert.gfc_signed_at.saturating_add(alert.ttl_secs)
+        })),
+        Err(err) => Json(json!({
+            "ok": false,
+            "verified": false,
+            "error": err.to_string()
+        })),
+    }
+}
+
+pub async fn verify_alert(Json(payload): Json<AlertVerifyHttpRequest>) -> Json<serde_json::Value> {
+    let Some(state) = shared_ledger() else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to initialize shared ledger state"
+        }));
+    };
+    verify_alert_with_state(state, payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,8 +641,7 @@ mod tests {
             mode: Some("LIVE".to_owned()),
             volcano_code: Some("MAR".to_owned()),
             recommendation_text: Some(
-                "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas."
-                    .to_owned(),
+                "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas.".to_owned(),
             ),
             waypoints: vec![
                 WaypointInput {
@@ -494,8 +667,7 @@ mod tests {
             mode: Some("LIVE".to_owned()),
             volcano_code: Some("MAR".to_owned()),
             recommendation_text: Some(
-                "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas."
-                    .to_owned(),
+                "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas.".to_owned(),
             ),
             waypoints: vec![
                 WaypointInput {
@@ -593,10 +765,10 @@ mod tests {
 
     #[test]
     fn shared_ledger_persists_trip_and_deduplicates_across_requests() {
-        use std::collections::BTreeSet;
         use gfc_ledger::ingest::compute_bundle_digest;
         use gfc_protocol::{BeaconFields, ObservationRecord, derive_device_key, encode, epoch_of, minute_of};
         use gfc_trust::cert::P256TestSigner;
+        use std::collections::BTreeSet;
 
         let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
         let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
@@ -604,7 +776,15 @@ mod tests {
         let region_cert = RegionKeyCert::issue(&root, "tn-semeru", region.public_key(), 1_000, 9_000_000_000).unwrap();
 
         let relay_p256 = P256TestSigner::generate().unwrap();
-        let relay_cert = DeviceCert::issue(&region, [0xD1; 16], "tn-semeru", relay_p256.public_key_bytes(), 1_000, 9_000_000_000).unwrap();
+        let relay_cert = DeviceCert::issue(
+            &region,
+            [0xD1; 16],
+            "tn-semeru",
+            relay_p256.public_key_bytes(),
+            1_000,
+            9_000_000_000,
+        )
+        .unwrap();
         let revocations = RevocationList::issue(&root, 1, 1_500, BTreeSet::new(), BTreeSet::new()).unwrap();
 
         let dev_id = [0xBB; 16];
@@ -616,7 +796,6 @@ mod tests {
         let epoch = epoch_of(t0);
         let minute = minute_of(t0);
 
-        // 1. Daftarkan trip pendaki ke SharedLedger
         let Json(reg_res) = register_trip_with_state(
             &state,
             TripRegisterHttpRequest {
@@ -628,7 +807,6 @@ mod tests {
         );
         assert_eq!(reg_res["ok"], json!(true));
 
-        // 2. Unggah bundel pertama kali dari mule
         let fields = BeaconFields::new(12, 30, 6, minute).unwrap().with_moving(true);
         let beacon = encode(&trip_keys, epoch, &fields);
         let rec = ObservationRecord {
@@ -661,7 +839,6 @@ mod tests {
         assert_eq!(first_res["total_persisted_records"], json!(1));
         assert!(first_res["receipt"].is_object());
 
-        // 3. Unggah ulang paket yang sama lewat mule kedua (batch_seq berbeda) -> disaring cache Lapis 1 / Lapis 2
         let digest2 = compute_bundle_digest(&relay_cert.device_id, 2, &raw_records);
         let sig2 = relay_p256.sign(&digest2).unwrap();
 
@@ -681,5 +858,74 @@ mod tests {
         assert_eq!(replay_res["ok"], json!(true));
         assert_eq!(replay_res["newly_inserted"], json!(0));
         assert_eq!(replay_res["total_persisted_records"], json!(1));
+    }
+
+    #[test]
+    fn signed_alert_issue_and_verify_enforces_verbatim_and_mode_isolation() {
+        let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
+        let rec_text =
+            "Masyarakat di sekitar Gunung Marapi tidak diperbolehkan memasuki radius 3 km dari Kawah Verbeek.";
+
+        // 1. Terbitkan peringatan LIVE resmi
+        let Json(issued) = issue_alert_with_state(
+            &state,
+            AlertIssueHttpRequest {
+                alert_id: "alert-marapi-krb-01".to_owned(),
+                mode: Some("LIVE".to_owned()),
+                source: None,
+                volcano_code: "MAR".to_owned(),
+                level_text: "Level III (Siaga)".to_owned(),
+                recommendation_text: rec_text.to_owned(),
+                magma_published_at: 1_796_860_000,
+                gfc_fetched_at: 1_796_860_005,
+                gfc_signed_at: 1_796_860_010,
+                ttl_secs: 600,
+                zone_ref: "marapi-krb-3km".to_owned(),
+            },
+        );
+        assert_eq!(issued["ok"], json!(true));
+        assert_eq!(issued["active_alert_count"], json!(1));
+        let alert_json = issued["signed_alert_json"].as_str().unwrap().to_owned();
+
+        // 2. Verifikasi sukses pada mode LIVE sebelum TTL kedaluwarsa
+        let Json(verified_ok) = verify_alert_with_state(
+            &state,
+            AlertVerifyHttpRequest {
+                signed_alert_json: alert_json.clone(),
+                signing_public_key: None,
+                expected_mode: Some("LIVE".to_owned()),
+                now_unix: 1_796_860_300,
+            },
+        );
+        assert_eq!(verified_ok["ok"], json!(true));
+        assert_eq!(verified_ok["verified"], json!(true));
+        assert_eq!(verified_ok["recommendation_text"], json!(rec_text));
+
+        // 3. Tolak jika mode yang diharapkan tidak sesuai (SIMULASI vs LIVE)
+        let Json(mode_mismatch) = verify_alert_with_state(
+            &state,
+            AlertVerifyHttpRequest {
+                signed_alert_json: alert_json.clone(),
+                signing_public_key: None,
+                expected_mode: Some("SIMULASI".to_owned()),
+                now_unix: 1_796_860_300,
+            },
+        );
+        assert_eq!(mode_mismatch["ok"], json!(false));
+        assert_eq!(mode_mismatch["verified"], json!(false));
+
+        // 4. Tolak jika teks rekomendasi diubah 1 karakter saja
+        let tampered_json = alert_json.replace("Kawah Verbeek.", "Kawah Verbeek!");
+        let Json(tampered_res) = verify_alert_with_state(
+            &state,
+            AlertVerifyHttpRequest {
+                signed_alert_json: tampered_json,
+                signing_public_key: None,
+                expected_mode: Some("LIVE".to_owned()),
+                now_unix: 1_796_860_300,
+            },
+        );
+        assert_eq!(tampered_res["ok"], json!(false));
+        assert_eq!(tampered_res["verified"], json!(false));
     }
 }
