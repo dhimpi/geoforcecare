@@ -1,8 +1,11 @@
 //! Alasan penolakan observasi — dasar penghitung di halaman Audit (CLAUDE.md §6.3).
 
+use serde::{Deserialize, Serialize};
+
 /// Alasan penolakan sebuah observasi. Kode string stabil dipakai sebagai
 /// label penghitung dan kolom `observations.reject_reason`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RejectReason {
     /// MAC salah (beacon palsu atau rusak).
     BadMac,
