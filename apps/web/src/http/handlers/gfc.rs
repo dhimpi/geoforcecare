@@ -1,16 +1,67 @@
-use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
-use gfc_protocol::reassemble_ews_fragments;
-use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN, Ed25519Signer, RegionKeyCert};
-use gfc_trust::revocation::RevocationList;
+use std::sync::{Arc, OnceLock, RwLock};
+
 use gfc_exposure::headcount::{PresenceSnapshot, headcount};
 use gfc_exposure::route::check_route_exposure;
 use gfc_exposure::zone::OfficialZone;
 use gfc_exposure::{LatLon, OperationalMode};
+use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
+use gfc_protocol::{derive_trip_keys, reassemble_ews_fragments};
+use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN, Ed25519Signer, RegionKeyCert};
+use gfc_trust::revocation::RevocationList;
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 
 const MAX_WAYPOINTS: usize = 1000;
+
+pub struct LedgerRuntime {
+    pub ledger: PresenceLedger,
+    pub trip_index: TripIndex,
+    pub receipt_signer: Ed25519Signer,
+    pub persisted_records: u64,
+}
+
+impl LedgerRuntime {
+    fn new_with_seed(seed: [u8; 32]) -> Result<Self, gfc_trust::TrustError> {
+        Ok(Self {
+            ledger: PresenceLedger::new(),
+            trip_index: TripIndex::new(),
+            receipt_signer: Ed25519Signer::from_seed(seed)?,
+            persisted_records: 0,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct SharedLedger {
+    inner: Arc<RwLock<LedgerRuntime>>,
+}
+
+impl SharedLedger {
+    pub fn with_seed(seed: [u8; 32]) -> Result<Self, gfc_trust::TrustError> {
+        Ok(Self {
+            inner: Arc::new(RwLock::new(LedgerRuntime::new_with_seed(seed)?)),
+        })
+    }
+
+    pub fn persisted_record_count(&self) -> u64 {
+        self.inner
+            .read()
+            .map(|guard| guard.persisted_records)
+            .unwrap_or(0)
+    }
+}
+
+static GLOBAL_LEDGER: OnceLock<SharedLedger> = OnceLock::new();
+
+pub fn shared_ledger() -> Option<&'static SharedLedger> {
+    if let Some(existing) = GLOBAL_LEDGER.get() {
+        return Some(existing);
+    }
+    let created = SharedLedger::with_seed([0x5A; 32]).ok()?;
+    let _ = GLOBAL_LEDGER.set(created);
+    GLOBAL_LEDGER.get()
+}
 
 #[laravel::input]
 #[derive(Debug)]
@@ -76,6 +127,10 @@ fn default_crater() -> LatLon {
 }
 
 pub async fn status() -> Json<serde_json::Value> {
+    let persisted_records = shared_ledger()
+        .map(SharedLedger::persisted_record_count)
+        .unwrap_or(0);
+
     Json(json!({
         "service": "geoforcecare-backend",
         "crates": [
@@ -87,7 +142,8 @@ pub async fn status() -> Json<serde_json::Value> {
             "gfc-rpc",
             "gfc-sim"
         ],
-        "mode_isolation": ["LIVE", "SIMULASI"]
+        "mode_isolation": ["LIVE", "SIMULASI"],
+        "persisted_ledger_records": persisted_records
     }))
 }
 
@@ -208,6 +264,68 @@ pub async fn sample_headcount(Json(payload): Json<BookingCheckRequest>) -> Json<
 
 #[laravel::input]
 #[derive(Debug)]
+pub struct TripRegisterHttpRequest {
+    pub trip_id: Vec<u8>,
+    pub device_key: Vec<u8>,
+    pub epoch_start: u64,
+    pub epoch_end: u64,
+}
+
+pub fn register_trip_with_state(
+    state: &SharedLedger,
+    payload: TripRegisterHttpRequest,
+) -> Json<serde_json::Value> {
+    let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
+        return Json(json!({
+            "ok": false,
+            "error": "trip_id must be exactly 16 bytes"
+        }));
+    };
+    let Ok(k_dev) = <[u8; 16]>::try_from(payload.device_key.as_slice()) else {
+        return Json(json!({
+            "ok": false,
+            "error": "device_key must be exactly 16 bytes"
+        }));
+    };
+
+    if payload.epoch_end < payload.epoch_start {
+        return Json(json!({
+            "ok": false,
+            "error": "epoch_end must be >= epoch_start"
+        }));
+    }
+
+    let trip_keys = derive_trip_keys(&k_dev, &trip_id);
+    let Ok(mut guard) = state.inner.write() else {
+        return Json(json!({
+            "ok": false,
+            "error": "ledger state lock poisoned"
+        }));
+    };
+
+    guard
+        .trip_index
+        .register_trip_epochs(trip_id, &trip_keys, payload.epoch_start, payload.epoch_end);
+
+    Json(json!({
+        "ok": true,
+        "epoch_start": payload.epoch_start,
+        "epoch_end": payload.epoch_end
+    }))
+}
+
+pub async fn register_trip(Json(payload): Json<TripRegisterHttpRequest>) -> Json<serde_json::Value> {
+    let Some(state) = shared_ledger() else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to initialize shared ledger state"
+        }));
+    };
+    register_trip_with_state(state, payload)
+}
+
+#[laravel::input]
+#[derive(Debug)]
 pub struct BundleIngestHttpRequest {
     pub root_public_key: Vec<u8>,
     pub region_cert_json: String,
@@ -225,7 +343,10 @@ pub struct EwsReassembleRequest {
     pub fragments: Vec<Vec<u8>>,
 }
 
-pub async fn ingest_bundle(Json(payload): Json<BundleIngestHttpRequest>) -> Json<serde_json::Value> {
+pub fn ingest_bundle_with_state(
+    state: &SharedLedger,
+    payload: BundleIngestHttpRequest,
+) -> Json<serde_json::Value> {
     let Ok(root_pk) = <[u8; ED25519_KEY_LEN]>::try_from(payload.root_public_key.as_slice()) else {
         return Json(json!({
             "ok": false,
@@ -254,15 +375,20 @@ pub async fn ingest_bundle(Json(payload): Json<BundleIngestHttpRequest>) -> Json
         }));
     };
 
-    let Ok(receipt_signer) = Ed25519Signer::from_seed([0x5A; 32]) else {
+    let Ok(mut guard) = state.inner.write() else {
         return Json(json!({
             "ok": false,
-            "error": "failed to initialize receipt signer"
+            "error": "ledger state lock poisoned"
         }));
     };
 
-    let mut ledger = PresenceLedger::new();
-    let trip_index = TripIndex::new();
+    let LedgerRuntime {
+        ledger,
+        trip_index,
+        receipt_signer,
+        persisted_records,
+    } = &mut *guard;
+
     let upload = BundleUpload {
         relay_cert: &relay_cert,
         batch_seq: payload.batch_seq,
@@ -275,24 +401,38 @@ pub async fn ingest_bundle(Json(payload): Json<BundleIngestHttpRequest>) -> Json
         &root_pk,
         &region_cert,
         &revocations,
-        &trip_index,
+        trip_index,
         &NoopTrailLocator,
-        &receipt_signer,
+        receipt_signer,
         payload.server_now_unix,
     ) {
-        Ok(res) => Json(json!({
-            "ok": true,
-            "newly_inserted": res.newly_inserted,
-            "idempotent_replays": res.idempotent_replays,
-            "accepted_count": res.accepted_ids.len(),
-            "rejected": res.rejected,
-            "receipt": res.receipt,
-        })),
+        Ok(res) => {
+            *persisted_records = persisted_records.saturating_add(res.newly_inserted as u64);
+            Json(json!({
+                "ok": true,
+                "newly_inserted": res.newly_inserted,
+                "idempotent_replays": res.idempotent_replays,
+                "accepted_count": res.accepted_ids.len(),
+                "rejected": res.rejected,
+                "receipt": res.receipt,
+                "total_persisted_records": *persisted_records,
+            }))
+        }
         Err(err) => Json(json!({
             "ok": false,
             "error": err.to_string(),
         })),
     }
+}
+
+pub async fn ingest_bundle(Json(payload): Json<BundleIngestHttpRequest>) -> Json<serde_json::Value> {
+    let Some(state) = shared_ledger() else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to initialize shared ledger state"
+        }));
+    };
+    ingest_bundle_with_state(state, payload)
 }
 
 pub async fn reassemble_ews(Json(payload): Json<EwsReassembleRequest>) -> Json<serde_json::Value> {
@@ -452,13 +592,13 @@ mod tests {
     }
 
     #[test]
-    fn ingest_bundle_handler_accepts_valid_bundle_and_returns_receipt() {
+    fn shared_ledger_persists_trip_and_deduplicates_across_requests() {
         use std::collections::BTreeSet;
         use gfc_ledger::ingest::compute_bundle_digest;
-        use gfc_protocol::{BeaconFields, ObservationRecord, derive_device_key, derive_trip_keys, encode, epoch_of, minute_of};
+        use gfc_protocol::{BeaconFields, ObservationRecord, derive_device_key, encode, epoch_of, minute_of};
         use gfc_trust::cert::P256TestSigner;
 
-        let rt = runtime();
+        let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
         let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
         let region = Ed25519Signer::from_seed([0x22; 32]).unwrap();
         let region_cert = RegionKeyCert::issue(&root, "tn-semeru", region.public_key(), 1_000, 9_000_000_000).unwrap();
@@ -475,9 +615,22 @@ mod tests {
         let t0 = 1_796_860_810u64;
         let epoch = epoch_of(t0);
         let minute = minute_of(t0);
+
+        // 1. Daftarkan trip pendaki ke SharedLedger
+        let Json(reg_res) = register_trip_with_state(
+            &state,
+            TripRegisterHttpRequest {
+                trip_id: trip_id.to_vec(),
+                device_key: k_dev.to_vec(),
+                epoch_start: epoch,
+                epoch_end: epoch + 10,
+            },
+        );
+        assert_eq!(reg_res["ok"], json!(true));
+
+        // 2. Unggah bundel pertama kali dari mule
         let fields = BeaconFields::new(12, 30, 6, minute).unwrap().with_moving(true);
         let beacon = encode(&trip_keys, epoch, &fields);
-
         let rec = ObservationRecord {
             beacon,
             rx_time: u32::try_from(t0 + 2).unwrap(),
@@ -487,23 +640,46 @@ mod tests {
             flags: 0,
         };
         let raw_records = rec.to_bytes().to_vec();
-        let digest = compute_bundle_digest(&relay_cert.device_id, 1, &raw_records);
-        let relay_signature = relay_p256.sign(&digest).unwrap();
+        let digest1 = compute_bundle_digest(&relay_cert.device_id, 1, &raw_records);
+        let sig1 = relay_p256.sign(&digest1).unwrap();
 
-        let req = BundleIngestHttpRequest {
-            root_public_key: root.public_key().to_vec(),
-            region_cert_json: serde_json::to_string(&region_cert).unwrap(),
-            revocations_json: serde_json::to_string(&revocations).unwrap(),
-            relay_cert_json: serde_json::to_string(&relay_cert).unwrap(),
-            batch_seq: 1,
-            raw_records,
-            relay_signature,
-            server_now_unix: t0 + 10,
-        };
+        let Json(first_res) = ingest_bundle_with_state(
+            &state,
+            BundleIngestHttpRequest {
+                root_public_key: root.public_key().to_vec(),
+                region_cert_json: serde_json::to_string(&region_cert).unwrap(),
+                revocations_json: serde_json::to_string(&revocations).unwrap(),
+                relay_cert_json: serde_json::to_string(&relay_cert).unwrap(),
+                batch_seq: 1,
+                raw_records: raw_records.clone(),
+                relay_signature: sig1,
+                server_now_unix: t0 + 10,
+            },
+        );
+        assert_eq!(first_res["ok"], json!(true));
+        assert_eq!(first_res["newly_inserted"], json!(1));
+        assert_eq!(first_res["total_persisted_records"], json!(1));
+        assert!(first_res["receipt"].is_object());
 
-        let Json(body) = rt.block_on(ingest_bundle(Json(req)));
-        assert_eq!(body["ok"], json!(true));
-        assert!(body["receipt"].is_object());
-        assert!(body["receipt"]["merkle_root"].is_string() || body["receipt"]["signature"].is_string() || !body["receipt"].as_object().unwrap().is_empty());
+        // 3. Unggah ulang paket yang sama lewat mule kedua (batch_seq berbeda) -> disaring cache Lapis 1 / Lapis 2
+        let digest2 = compute_bundle_digest(&relay_cert.device_id, 2, &raw_records);
+        let sig2 = relay_p256.sign(&digest2).unwrap();
+
+        let Json(replay_res) = ingest_bundle_with_state(
+            &state,
+            BundleIngestHttpRequest {
+                root_public_key: root.public_key().to_vec(),
+                region_cert_json: serde_json::to_string(&region_cert).unwrap(),
+                revocations_json: serde_json::to_string(&revocations).unwrap(),
+                relay_cert_json: serde_json::to_string(&relay_cert).unwrap(),
+                batch_seq: 2,
+                raw_records,
+                relay_signature: sig2,
+                server_now_unix: t0 + 15,
+            },
+        );
+        assert_eq!(replay_res["ok"], json!(true));
+        assert_eq!(replay_res["newly_inserted"], json!(0));
+        assert_eq!(replay_res["total_persisted_records"], json!(1));
     }
 }

@@ -8,6 +8,7 @@ pub fn routes(route: &mut Router) {
     route.get("/v1/gfc/status", gfc::status);
     route.post("/v1/gfc/booking/check", gfc::check_booking);
     route.post("/v1/gfc/headcount", gfc::sample_headcount);
+    route.post("/v1/gfc/trips/register", gfc::register_trip);
     route.post("/v1/gfc/bundles", gfc::ingest_bundle);
     route.post("/v1/gfc/ews/reassemble", gfc::reassemble_ews);
 }
