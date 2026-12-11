@@ -4,7 +4,7 @@
 //! the publication time exactly as MAGMA wrote it, the time GFC received it, and
 //! a staleness flag. One wrapper never mixes LIVE and SIMULASI data (§10.2).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{DISCLAIMER, SOURCE_ATTRIBUTION, STALE_LABEL};
 
@@ -12,7 +12,7 @@ use crate::{DISCLAIMER, SOURCE_ATTRIBUTION, STALE_LABEL};
 pub const SIMULATION_SOURCE: &str = "SIMULASI: data sintetis GFC, bukan dari MAGMA Indonesia";
 
 /// Where a value comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DataMode {
     /// Real MAGMA data, shown as-is.
     #[serde(rename = "LIVE")]

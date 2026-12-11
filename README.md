@@ -77,6 +77,9 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
   `/api/v2`/hari menurut jadwal). Detail letusan (CAP VEN + VEN) diambil sekali per entri feed baru.
   Uji cepat terhadap API sungguhan, memakai token tersimpan tanpa login:
   `cargo run -q -p gfc-magma --example poll -- 70`.
+- **Cache disk** (`MAGMA_CACHE_DIR`, di luar repo): jawaban terakhir dimuat lagi saat restart, dan jawaban
+  yang masih lebih muda dari intervalnya tidak diminta ulang. Setelah kredensial berakhir, data terakhir
+  tetap tampil berlabel "mungkin tidak terkini".
 - **Atribusi:** setiap tampilan memuat sumber "MAGMA Indonesia, PVMBG", waktu terbit, waktu diambil,
   dan penyangkalan "Bukan kanal peringatan resmi PVMBG". Teks status/rekomendasi disalin byte-for-byte.
 - Tidak ada fuzzing, scanning, load test, atau uji penetrasi terhadap API MAGMA/sistem PVMBG.

@@ -8,7 +8,9 @@
 //!
 //! `.env` is read from the current directory (repo root). Requests are spaced
 //! at least 3 s apart. Startup costs 4 `/api/v2` requests plus the public feed;
-//! every further minute costs 1 (`status-date`) plus the feed.
+//! every further minute costs 1 (`status-date`) plus the feed. With
+//! `MAGMA_CACHE_DIR` set, answers on disk younger than their interval are
+//! served without asking MAGMA again.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -128,6 +130,13 @@ async fn run() -> Result<(), String> {
     }
     if let Some(reason) = &health.bearer_halted {
         println!("/api/v2 DIHENTIKAN: {reason}");
+    }
+    println!(
+        "cache disk: {} jawaban dimuat saat start",
+        health.disk_loaded
+    );
+    if let Some(err) = &health.disk_error {
+        println!("cache disk galat: {err}");
     }
     hub.shutdown().await;
     Ok(())
