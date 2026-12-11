@@ -1,6 +1,6 @@
 [package]
 name = "gfc-exposure"
-description = "GFC exposure engine: official zones, R*-tree, route exposure, headcount"
+description = "GFC exposure engine: official zones, spatial index, route exposure, headcount"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
