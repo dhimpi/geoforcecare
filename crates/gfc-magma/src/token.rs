@@ -6,7 +6,6 @@
 
 use std::fmt;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -209,6 +208,7 @@ fn create_private_dir(dir: &Path) -> Result<(), MagmaError> {
 
 #[cfg(unix)]
 fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), MagmaError> {
+    use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let io = |e: std::io::Error| MagmaError::Io(format!("gagal menulis ({})", e.kind()));
     let mut file = fs::OpenOptions::new()
