@@ -1,3 +1,7 @@
+use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
+use gfc_protocol::reassemble_ews_fragments;
+use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN, Ed25519Signer, RegionKeyCert};
+use gfc_trust::revocation::RevocationList;
 use gfc_exposure::headcount::{PresenceSnapshot, headcount};
 use gfc_exposure::route::check_route_exposure;
 use gfc_exposure::zone::OfficialZone;
@@ -202,6 +206,109 @@ pub async fn sample_headcount(Json(payload): Json<BookingCheckRequest>) -> Json<
     }
 }
 
+#[laravel::input]
+#[derive(Debug)]
+pub struct BundleIngestHttpRequest {
+    pub root_public_key: Vec<u8>,
+    pub region_cert_json: String,
+    pub revocations_json: String,
+    pub relay_cert_json: String,
+    pub batch_seq: u64,
+    pub raw_records: Vec<u8>,
+    pub relay_signature: Vec<u8>,
+    pub server_now_unix: u64,
+}
+
+#[laravel::input]
+#[derive(Debug)]
+pub struct EwsReassembleRequest {
+    pub fragments: Vec<Vec<u8>>,
+}
+
+pub async fn ingest_bundle(Json(payload): Json<BundleIngestHttpRequest>) -> Json<serde_json::Value> {
+    let Ok(root_pk) = <[u8; ED25519_KEY_LEN]>::try_from(payload.root_public_key.as_slice()) else {
+        return Json(json!({
+            "ok": false,
+            "error": "root_public_key must be exactly 32 bytes"
+        }));
+    };
+
+    let Ok(region_cert) = serde_json::from_str::<RegionKeyCert>(&payload.region_cert_json) else {
+        return Json(json!({
+            "ok": false,
+            "error": "invalid region_cert_json"
+        }));
+    };
+
+    let Ok(revocations) = serde_json::from_str::<RevocationList>(&payload.revocations_json) else {
+        return Json(json!({
+            "ok": false,
+            "error": "invalid revocations_json"
+        }));
+    };
+
+    let Ok(relay_cert) = serde_json::from_str::<DeviceCert>(&payload.relay_cert_json) else {
+        return Json(json!({
+            "ok": false,
+            "error": "invalid relay_cert_json"
+        }));
+    };
+
+    let Ok(receipt_signer) = Ed25519Signer::from_seed([0x5A; 32]) else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to initialize receipt signer"
+        }));
+    };
+
+    let mut ledger = PresenceLedger::new();
+    let trip_index = TripIndex::new();
+    let upload = BundleUpload {
+        relay_cert: &relay_cert,
+        batch_seq: payload.batch_seq,
+        raw_records: &payload.raw_records,
+        relay_signature: &payload.relay_signature,
+    };
+
+    match ledger.ingest_bundle(
+        &upload,
+        &root_pk,
+        &region_cert,
+        &revocations,
+        &trip_index,
+        &NoopTrailLocator,
+        &receipt_signer,
+        payload.server_now_unix,
+    ) {
+        Ok(res) => Json(json!({
+            "ok": true,
+            "newly_inserted": res.newly_inserted,
+            "idempotent_replays": res.idempotent_replays,
+            "accepted_count": res.accepted_ids.len(),
+            "rejected": res.rejected,
+            "receipt": res.receipt,
+        })),
+        Err(err) => Json(json!({
+            "ok": false,
+            "error": err.to_string(),
+        })),
+    }
+}
+
+pub async fn reassemble_ews(Json(payload): Json<EwsReassembleRequest>) -> Json<serde_json::Value> {
+    match reassemble_ews_fragments(&payload.fragments) {
+        Ok(ews_bytes) => Json(json!({
+            "ok": true,
+            "payload_len": ews_bytes.len(),
+            "payload": ews_bytes.to_vec(),
+        })),
+        Err(err) => Json(json!({
+            "ok": false,
+            "error": err.to_string(),
+        })),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,5 +431,23 @@ mod tests {
         };
         let Json(sim_hc_res) = rt.block_on(sample_headcount(Json(sim_hc_req)));
         assert_eq!(sim_hc_res["mode"], json!(OperationalMode::Simulasi));
+    }
+
+    #[test]
+    fn ews_reassemble_handler_roundtrips_and_rejects_bad_fragments() {
+        let rt = runtime();
+        let original: Vec<u8> = (0u8..77).collect();
+        let frags: Vec<Vec<u8>> = original.chunks(11).map(<[u8]>::to_vec).collect();
+
+        let Json(ok_res) = rt.block_on(reassemble_ews(Json(EwsReassembleRequest {
+            fragments: frags.clone(),
+        })));
+        assert_eq!(ok_res["ok"], json!(true));
+        assert_eq!(ok_res["payload_len"], json!(77));
+
+        let Json(err_res) = rt.block_on(reassemble_ews(Json(EwsReassembleRequest {
+            fragments: frags[..6].to_vec(),
+        })));
+        assert_eq!(err_res["ok"], json!(false));
     }
 }

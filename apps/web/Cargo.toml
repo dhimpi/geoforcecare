@@ -11,6 +11,9 @@ name = "app"
 
 [dependencies]
 gfc-exposure = { path = "../../crates/gfc-exposure" }
+gfc-ledger = { path = "../../crates/gfc-ledger" }
+gfc-protocol = { path = "../../crates/gfc-protocol" }
+gfc-trust = { path = "../../crates/gfc-trust" }
 laravel-rust = { version = "=0.3.0", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }
