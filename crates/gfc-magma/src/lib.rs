@@ -1,11 +1,13 @@
 //! # gfc-magma — adapter API MAGMA (CLAUDE.md §2.1, §6.5)
 //!
 //! Satu-satunya tempat GFC memanggil API MAGMA, dan hanya dari backend.
-//! Status (10 Des): klien inti — [`MagmaClient`] (guard login, state token 0600,
+//! Status (12 Des): klien inti — [`MagmaClient`] (guard login, state token 0600,
 //! jeda antar-request) dan daftar putih [`endpoints::DOCUMENTED`] dari dokumentasi
-//! resmi (`docs/adr/0003-api-magma.md`); jangan menebak URL/endpoint.
-//! Belum: cache single-flight, `Attributed<T>`, trait `MagmaSource` +
-//! `FixtureSource` (data contoh lokal berlabel SIMULASI).
+//! resmi (`docs/adr/0003-api-magma.md`); jangan menebak URL/endpoint. Di atasnya
+//! [`MagmaHub`]: poller latar belakang dengan jadwal ADR-0004 ([`schedule`]),
+//! cache single-flight, [`Attributed`], dan deteksi perubahan ([`changes`]).
+//! Sumbernya LIVE ([`MagmaClient`]) atau SIMULASI ([`FixtureSource`]) lewat trait
+//! [`MagmaSource`]; satu hub hanya punya satu mode.
 //!
 //! Aturan yang ditegakkan di kode (Hari 1), masing-masing dengan test:
 //! - Login maksimal 1×/jam: `last_login_at` + token disimpan di
@@ -18,19 +20,37 @@
 //!   respons 429 dihormati lewat `Retry-After`.
 //! - Cache wajib, TTL ≥ [`MIN_CACHE_TTL_SECS`] (bawaan 60 s), satu fetch bersama
 //!   untuk semua request (single-flight). Tanpa retry agresif; backoff eksponensial.
-//! - Setiap nilai keluar dibungkus `Attributed<T> { data, source, published_at,
-//!   fetched_at, stale }`; teks status/rekomendasi disimpan byte-for-byte.
+//!   Permintaan sesuai kebutuhan dibatasi per jam, jadi kuota harian tidak bisa
+//!   terlampaui oleh jadwal + permintaan pengguna.
+//! - 401/403 atau token tidak ada: semua `/api/v2` berhenti sampai restart, tanpa
+//!   login ulang otomatis. 429: semua `/api/v2` dijeda sesuai `Retry-After`.
+//! - Setiap nilai keluar dibungkus `Attributed<T> { data, mode, source, disclaimer,
+//!   published_at, fetched_at, stale }`; teks status/rekomendasi disimpan byte-for-byte.
+//! - Bagian `gempa`, `visual`, dan `klimatologi` VAR tidak diurai: tidak boleh masuk
+//!   model mana pun (ADR-0004 §4).
 //! - Tidak ada fuzzing/scanning/load test terhadap MAGMA.
 
+pub mod attributed;
+pub mod cap;
+pub mod changes;
 pub mod client;
 pub mod config;
 pub mod endpoints;
 mod error;
+pub mod hub;
+pub mod models;
+pub mod schedule;
+pub mod source;
+#[cfg(test)]
+mod testdata;
 pub mod token;
 
+pub use attributed::{Attributed, DataMode, SIMULATION_SOURCE};
 pub use client::{Fetched, MagmaClient, TokenInfo, TokenSource};
 pub use config::MagmaConfig;
 pub use error::MagmaError;
+pub use hub::{EruptionNotice, HubConfig, HubError, HubEvent, HubHealth, MagmaEvent, MagmaHub};
+pub use source::{FixtureSource, LoginPolicy, MagmaSource};
 
 /// Atribusi sumber wajib pada setiap tampilan data MAGMA (CLAUDE.md §2.2).
 pub const SOURCE_ATTRIBUTION: &str = "MAGMA Indonesia, PVMBG";

@@ -100,6 +100,11 @@ impl MagmaClient {
         }
     }
 
+    /// `true` if the stored token can be used now, without logging in.
+    pub fn has_usable_token(&self) -> bool {
+        self.state.token_usable(now_unix())
+    }
+
     /// Makes sure a usable token exists: reuses the stored one, or logs in once
     /// if the guard allows it.
     pub async fn ensure_token(&mut self) -> Result<TokenSource, MagmaError> {
@@ -255,7 +260,7 @@ impl MagmaClient {
     }
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
