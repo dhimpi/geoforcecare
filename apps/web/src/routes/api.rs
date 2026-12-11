@@ -1,0 +1,11 @@
+use laravel::prelude::*;
+use serde_json::json;
+
+use crate::http::handlers::gfc;
+
+pub fn routes(route: &mut Router) {
+    route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
+    route.get("/v1/gfc/status", gfc::status);
+    route.post("/v1/gfc/booking/check", gfc::check_booking);
+    route.post("/v1/gfc/headcount", gfc::sample_headcount);
+}
