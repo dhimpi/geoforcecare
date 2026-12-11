@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [lib]
-# cdylib → libgfc_ffi.so untuk Android (cargo-ndk); lib → test Rust & uniffi-bindgen.
+# cdylib -> libgfc_ffi.so untuk Android (cargo-ndk); lib -> test Rust & uniffi-bindgen.
 crate-type = ["cdylib", "lib"]
 
 # Pembangkit binding Kotlin (dipakai `just android-lib`); fitur terpisah agar build
@@ -19,19 +19,19 @@ required-features = ["bindgen"]
 
 [features]
 bindgen = ["uniffi/cli"]
+test-signer = ["gfc-trust/test-util"]
 
-# Lint workspace berlaku penuh, termasuk `unsafe_code = "forbid"`: scaffolding
-# `extern "C"` yang dibangkitkan makro UniFFI tidak memicu lint ini, dan tidak ada
-# `unsafe` tulisan tangan. Bila versi UniFFI mendatang memicunya, override ke "deny"
-# + `allow` terarah (diizinkan CLAUDE.md §5) dan catat alasannya di sini.
 [lints]
 workspace = true
 
 [dependencies]
+gfc-ledger = { version = "0.1.0", path = "../gfc-ledger" }
 gfc-protocol = { version = "0.1.0", path = "../gfc-protocol" }
+gfc-trust = { version = "0.1.0", path = "../gfc-trust" }
+serde_json = "1.0.157"
 thiserror = "2.0.21"
 uniffi = "0.33.0"
 zeroize = "1.9.2"
 
 [dev-dependencies]
-serde_json = "1.0.157"
+gfc-trust = { version = "0.1.0", path = "../gfc-trust", features = ["test-util"] }
