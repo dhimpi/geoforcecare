@@ -39,10 +39,33 @@ jobs:
   test:
     name: just test (Rust, ML, vektor uji lintas-implementasi)
     runs-on: ubuntu-latest
+    services:
+      # PostgreSQL + PostGIS untuk test apps/web: Laravel Rust tersambung ke DB saat boot
+      # dan `refresh_database()` mengosongkan DB ini, jadi pakai DB khusus test.
+      db:
+        image: postgis/postgis:18-3.7
+        env:
+          POSTGRES_USER: gfc
+          POSTGRES_PASSWORD: gfc
+          POSTGRES_DB: gfc_web_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gfc -d gfc_web_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Dibaca apps/web/src/config/database.rs (DATABASE_URL).
+      DATABASE_URL: postgres://gfc:gfc@localhost:5432/gfc_web_test
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/web -> target
       - uses: astral-sh/setup-uv@v10.4.2
       - uses: taiki-e/install-action@v2
         with:
