@@ -28,3 +28,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[dev-dependencies]
+gfc-trust = { path = "../../crates/gfc-trust", features = ["test-util"] }

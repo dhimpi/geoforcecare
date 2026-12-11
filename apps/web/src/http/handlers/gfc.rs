@@ -450,4 +450,60 @@ mod tests {
         })));
         assert_eq!(err_res["ok"], json!(false));
     }
+
+    #[test]
+    fn ingest_bundle_handler_accepts_valid_bundle_and_returns_receipt() {
+        use std::collections::BTreeSet;
+        use gfc_ledger::ingest::compute_bundle_digest;
+        use gfc_protocol::{BeaconFields, ObservationRecord, derive_device_key, derive_trip_keys, encode, epoch_of, minute_of};
+        use gfc_trust::cert::P256TestSigner;
+
+        let rt = runtime();
+        let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
+        let region = Ed25519Signer::from_seed([0x22; 32]).unwrap();
+        let region_cert = RegionKeyCert::issue(&root, "tn-semeru", region.public_key(), 1_000, 9_000_000_000).unwrap();
+
+        let relay_p256 = P256TestSigner::generate().unwrap();
+        let relay_cert = DeviceCert::issue(&region, [0xD1; 16], "tn-semeru", relay_p256.public_key_bytes(), 1_000, 9_000_000_000).unwrap();
+        let revocations = RevocationList::issue(&root, 1, 1_500, BTreeSet::new(), BTreeSet::new()).unwrap();
+
+        let dev_id = [0xBB; 16];
+        let trip_id = [0xCC; 16];
+        let k_dev = derive_device_key(&[0x77; 32], &dev_id);
+        let trip_keys = derive_trip_keys(&k_dev, &trip_id);
+
+        let t0 = 1_796_860_810u64;
+        let epoch = epoch_of(t0);
+        let minute = minute_of(t0);
+        let fields = BeaconFields::new(12, 30, 6, minute).unwrap().with_moving(true);
+        let beacon = encode(&trip_keys, epoch, &fields);
+
+        let rec = ObservationRecord {
+            beacon,
+            rx_time: u32::try_from(t0 + 2).unwrap(),
+            rx_lat_e7: -81_077_000,
+            rx_lon_e7: 1_129_220_000,
+            rssi: -70,
+            flags: 0,
+        };
+        let raw_records = rec.to_bytes().to_vec();
+        let digest = compute_bundle_digest(&relay_cert.device_id, 1, &raw_records);
+        let relay_signature = relay_p256.sign(&digest).unwrap();
+
+        let req = BundleIngestHttpRequest {
+            root_public_key: root.public_key().to_vec(),
+            region_cert_json: serde_json::to_string(&region_cert).unwrap(),
+            revocations_json: serde_json::to_string(&revocations).unwrap(),
+            relay_cert_json: serde_json::to_string(&relay_cert).unwrap(),
+            batch_seq: 1,
+            raw_records,
+            relay_signature,
+            server_now_unix: t0 + 10,
+        };
+
+        let Json(body) = rt.block_on(ingest_bundle(Json(req)));
+        assert_eq!(body["ok"], json!(true));
+        assert!(body["receipt"].is_object());
+        assert!(body["receipt"]["merkle_root"].is_string() || body["receipt"]["signature"].is_string() || !body["receipt"].as_object().unwrap().is_empty());
+    }
 }
