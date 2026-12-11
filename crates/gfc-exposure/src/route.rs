@@ -124,13 +124,17 @@ mod tests {
             LatLon::new(-0.4180, 100.4900).unwrap(),
         ];
 
-        let live_report =
-            check_route_exposure(&route, &[live_zone.clone(), sim_zone.clone()], OperationalMode::Live)
-                .unwrap();
+        let live_report = check_route_exposure(
+            &route,
+            &[live_zone.clone(), sim_zone.clone()],
+            OperationalMode::Live,
+        )
+        .unwrap();
         assert!(!live_report.blocked_by_active_zone);
 
         let sim_report =
-            check_route_exposure(&route, &[live_zone, sim_zone], OperationalMode::Simulasi).unwrap();
+            check_route_exposure(&route, &[live_zone, sim_zone], OperationalMode::Simulasi)
+                .unwrap();
         assert!(sim_report.blocked_by_active_zone);
         assert_eq!(sim_report.intersecting_zones[0].zone_id, "z-sim");
     }

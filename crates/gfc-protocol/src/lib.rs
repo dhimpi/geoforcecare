@@ -37,8 +37,8 @@
 mod ble;
 mod codec;
 mod error;
-mod fragment;
 mod fields;
+mod fragment;
 mod keys;
 mod observation;
 mod time;
@@ -51,10 +51,13 @@ pub use codec::{
     BeaconHeader, PACKET_LEN, VERSION_V1, decode_verify, encode, parse_header, pseudonym,
 };
 pub use error::ProtocolError;
-pub use fragment::{EWS_FRAGMENT_COUNT, EWS_FRAGMENT_LEN, EWS_PAYLOAD_LEN, reassemble_ews_fragments, reassemble_ews_payload, split_ews_payload};
 pub use fields::{
     BeaconFields, MAX_BATTERY_LEVEL, MAX_MINUTE, MAX_OFFSET, MAX_SEG_NO, battery_level_from_pct,
     battery_pct_from_level, fraction_from_offset, offset_from_fraction,
+};
+pub use fragment::{
+    EWS_FRAGMENT_COUNT, EWS_FRAGMENT_LEN, EWS_PAYLOAD_LEN, reassemble_ews_fragments,
+    reassemble_ews_payload, split_ews_payload,
 };
 pub use keys::{BeaconKeys, derive_device_key, derive_trip_key, derive_trip_keys};
 pub use observation::{

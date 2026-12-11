@@ -18,8 +18,8 @@ use gfc_ledger::ingest::{
 };
 use gfc_ledger::reject::RejectReason;
 use gfc_protocol::{
-    BeaconFields, BeaconKeys, ID_LEN, OBSERVATION_RECORD_LEN, ObservationRecord,
-    derive_device_key, derive_trip_keys, encode, epoch_of, minute_of, observation_id,
+    BeaconFields, BeaconKeys, ID_LEN, OBSERVATION_RECORD_LEN, ObservationRecord, derive_device_key,
+    derive_trip_keys, encode, epoch_of, minute_of, observation_id,
 };
 use gfc_trust::cert::{Ed25519Signer, P256TestSigner, RegionKeyCert};
 use gfc_trust::revocation::RevocationList;
@@ -220,7 +220,12 @@ pub fn build_synthetic_bundle(
 
         let k_dev = derive_device_key(master_key, &dev_id);
         let keys = derive_trip_keys(&k_dev, &trip_id);
-        trip_index.register_trip_epochs(trip_id, &keys, start_epoch.saturating_sub(1), end_epoch + 1);
+        trip_index.register_trip_epochs(
+            trip_id,
+            &keys,
+            start_epoch.saturating_sub(1),
+            end_epoch + 1,
+        );
         hiker_keys.push((trip_id, keys));
     }
 
@@ -237,7 +242,9 @@ pub fn build_synthetic_bundle(
             let battery = u8::try_from(7 - (step % 4)).unwrap_or(5);
 
             let fields = BeaconFields::new(seg_no, offset, battery, minute)
-                .unwrap_or_else(|_| BeaconFields::new(0, 0, 5, 0).unwrap_or_else(|_| unreachable!()))
+                .unwrap_or_else(|_| {
+                    BeaconFields::new(0, 0, 5, 0).unwrap_or_else(|_| unreachable!())
+                })
                 .with_moving(true);
 
             let mut beacon = encode(keys, epoch, &fields);
@@ -246,7 +253,8 @@ pub fn build_synthetic_bundle(
                 beacon[12] ^= 0xFF;
             }
 
-            let base_lat_e7: i32 = -3_850_000 - i32::try_from(step * 400 + h_idx * 600).unwrap_or(0);
+            let base_lat_e7: i32 =
+                -3_850_000 - i32::try_from(step * 400 + h_idx * 600).unwrap_or(0);
             let base_lon_e7: i32 = 1_004_700_000 + i32::try_from(h_idx * 500).unwrap_or(0);
             let (rx_lat_e7, rx_lon_e7) = if cfg.inject_relay_far && h_idx == 0 && step == 0 {
                 // Geser posisi relay ~22 km untuk memicu penolakan Implausible.
@@ -312,9 +320,8 @@ pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String
     )
     .map_err(|e| e.to_string())?;
 
-    let revocations =
-        RevocationList::issue(&root, 1, 1_500, BTreeSet::new(), BTreeSet::new())
-            .map_err(|e| e.to_string())?;
+    let revocations = RevocationList::issue(&root, 1, 1_500, BTreeSet::new(), BTreeSet::new())
+        .map_err(|e| e.to_string())?;
 
     let master_key = [0x77; 32];
     let (raw_records, trip_index, expected_ids) =
@@ -381,7 +388,8 @@ pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String
         })
         .collect();
 
-    let hc = gfc_exposure::headcount::headcount(&sim_zone, &snapshots, OperationalMode::Simulasi).map_err(|e| e.to_string())?;
+    let hc = gfc_exposure::headcount::headcount(&sim_zone, &snapshots, OperationalMode::Simulasi)
+        .map_err(|e| e.to_string())?;
     let mut root_hex = String::with_capacity(64);
     for b in result.receipt.merkle_root {
         use std::fmt::Write as _;

@@ -178,7 +178,11 @@ mod tests {
         let signer = Ed25519Signer::from_seed([0x33; 32]).unwrap();
         let alert = SignedAlert::sign(&signer, sample_draft(AlertMode::Live)).unwrap();
 
-        assert!(alert.verify(&signer.public_key(), AlertMode::Live, 1_796_860_500).is_ok());
+        assert!(
+            alert
+                .verify(&signer.public_key(), AlertMode::Live, 1_796_860_500)
+                .is_ok()
+        );
 
         // Kedaluwarsa setelah TTL habis
         assert!(matches!(

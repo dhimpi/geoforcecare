@@ -154,7 +154,11 @@ impl RegionKeyCert {
         if now_unix > self.expires_at {
             return Err(TrustError::Expired);
         }
-        verify_ed25519(root_public_key, &self.canonical_bytes(), &self.root_signature)
+        verify_ed25519(
+            root_public_key,
+            &self.canonical_bytes(),
+            &self.root_signature,
+        )
     }
 }
 
@@ -282,7 +286,9 @@ fn trim_ascii_whitespace(mut data: &[u8]) -> &[u8] {
 
 fn decode_hex_32(hex: &[u8], out: &mut [u8; 32]) -> Result<(), TrustError> {
     if hex.len() != 64 {
-        return Err(TrustError::InvalidKeyMaterial("panjang hex bukan 64 karakter"));
+        return Err(TrustError::InvalidKeyMaterial(
+            "panjang hex bukan 64 karakter",
+        ));
     }
     for (idx, chunk) in hex.as_chunks::<2>().0.iter().enumerate() {
         let hi = hex_nibble(chunk[0])?;
@@ -362,9 +368,14 @@ mod tests {
         let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
         let region = Ed25519Signer::from_seed([0x22; 32]).unwrap();
 
-        let region_cert =
-            RegionKeyCert::issue(&root, "tn-kerinci-seblat", region.public_key(), 1_000, 2_000)
-                .unwrap();
+        let region_cert = RegionKeyCert::issue(
+            &root,
+            "tn-kerinci-seblat",
+            region.public_key(),
+            1_000,
+            2_000,
+        )
+        .unwrap();
 
         let p256_kp = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap();
         let device_id = [0xAA; 16];
@@ -378,7 +389,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(device_cert.verify_chain(&root.public_key(), &region_cert, 1_500).is_ok());
+        assert!(
+            device_cert
+                .verify_chain(&root.public_key(), &region_cert, 1_500)
+                .is_ok()
+        );
         assert!(matches!(
             device_cert.verify_chain(&root.public_key(), &region_cert, 1_950),
             Err(TrustError::Expired)
@@ -387,8 +402,16 @@ mod tests {
         let rng = SystemRandom::new();
         let batch_hash = b"batch-hash-sha256-payload";
         let sig = p256_kp.sign(&rng, batch_hash).unwrap();
-        assert!(device_cert.verify_device_signature(batch_hash, sig.as_ref()).is_ok());
-        assert!(device_cert.verify_device_signature(b"tampered", sig.as_ref()).is_err());
+        assert!(
+            device_cert
+                .verify_device_signature(batch_hash, sig.as_ref())
+                .is_ok()
+        );
+        assert!(
+            device_cert
+                .verify_device_signature(b"tampered", sig.as_ref())
+                .is_err()
+        );
     }
 
     #[test]

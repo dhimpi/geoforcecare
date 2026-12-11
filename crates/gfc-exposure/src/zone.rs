@@ -261,8 +261,9 @@ pub fn parse_recommendation_geometry(center: LatLon, recommendation_text: &str) 
     let radii = extract_km_values(&lower);
     let Some(&base_km) = radii.first() else {
         return ZoneGeometry::ManualVerificationRequired {
-            reason: "tidak ditemukan jarak radius numerik (km) yang eksplisit pada teks rekomendasi"
-                .to_owned(),
+            reason:
+                "tidak ditemukan jarak radius numerik (km) yang eksplisit pada teks rekomendasi"
+                    .to_owned(),
         };
     };
 

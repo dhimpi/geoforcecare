@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::LedgerError;
-use crate::receipt::CustodyReceipt;
 use crate::raw_cache::{RawPacketCacheStatus, RawPacketHashCache};
+use crate::receipt::CustodyReceipt;
 use crate::reject::RejectReason;
 
 /// Batas ukuran body bundel observasi (256 KB).
@@ -339,8 +339,9 @@ impl PresenceLedger {
 
         // 3..6. Proses setiap rekaman 27 byte (murah dulu, mahal belakangan).
         for (record_index, chunk) in chunks.iter().enumerate() {
-            let raw_duplicate = self.raw_cache.check_and_insert(chunk, server_now_unix) == RawPacketCacheStatus::DuplicateHit;
-let Ok(record) = ObservationRecord::parse(chunk) else {
+            let raw_duplicate = self.raw_cache.check_and_insert(chunk, server_now_unix)
+                == RawPacketCacheStatus::DuplicateHit;
+            let Ok(record) = ObservationRecord::parse(chunk) else {
                 self.record_rejection(record_index, None, RejectReason::Implausible, &mut rejected);
                 continue;
             };
@@ -630,9 +631,14 @@ mod tests {
     fn setup_env() -> TestEnv {
         let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
         let region = Ed25519Signer::from_seed([0x22; 32]).unwrap();
-        let region_cert =
-            RegionKeyCert::issue(&root, "tn-semeru", region.public_key(), 1_000, 9_000_000_000)
-                .unwrap();
+        let region_cert = RegionKeyCert::issue(
+            &root,
+            "tn-semeru",
+            region.public_key(),
+            1_000,
+            9_000_000_000,
+        )
+        .unwrap();
 
         let relay_p256 = P256TestSigner::generate().unwrap();
         let relay_id = [0xD1; 16];
@@ -723,10 +729,7 @@ mod tests {
         assert_eq!(res.idempotent_replays, 0);
         assert!(res.rejected.is_empty());
         assert_eq!(ledger.observations().len(), 1);
-        assert_eq!(
-            ledger.presence_for_trip(&env.trip_id).unwrap().seg_no,
-            12
-        );
+        assert_eq!(ledger.presence_for_trip(&env.trip_id).unwrap().seg_no, 12);
 
         let digest = compute_bundle_digest(&env.relay_cert.device_id, 1, &raw);
         assert!(

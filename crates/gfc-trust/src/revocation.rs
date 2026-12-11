@@ -146,17 +146,14 @@ mod tests {
         assert!(!state.current().is_trip_revoked(&trip_bad));
 
         // Rollback ke seq_no 1 ditolak
-        let replay_v1 = RevocationList::issue(
-            &signer,
-            1,
-            1_050,
-            BTreeSet::new(),
-            BTreeSet::new(),
-        )
-        .unwrap();
+        let replay_v1 =
+            RevocationList::issue(&signer, 1, 1_050, BTreeSet::new(), BTreeSet::new()).unwrap();
         assert!(matches!(
             state.apply_update(replay_v1, &signer.public_key()),
-            Err(TrustError::StaleRevocationSequence { current: 1, incoming: 1 })
+            Err(TrustError::StaleRevocationSequence {
+                current: 1,
+                incoming: 1
+            })
         ));
 
         // Pembaruan seq_no 2 diterima

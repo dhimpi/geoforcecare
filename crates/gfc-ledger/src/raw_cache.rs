@@ -95,7 +95,8 @@ impl RawPacketHashCache {
     }
 
     fn evict_expired(&mut self, now_secs: u64) {
-        self.entries.retain(|_, entry| now_secs < entry.expires_at_secs);
+        self.entries
+            .retain(|_, entry| now_secs < entry.expires_at_secs);
         while let Some(front) = self.order.front() {
             match self.entries.get(&front.digest) {
                 Some(entry) if entry.generation == front.generation => break,
