@@ -13,4 +13,5 @@ pub fn routes(route: &mut Router) {
     route.post("/v1/gfc/ews/reassemble", gfc::reassemble_ews);
     route.post("/v1/gfc/alerts/issue", gfc::issue_alert);
     route.post("/v1/gfc/alerts/verify", gfc::verify_alert);
+    route.get("/v1/gfc/alerts/active", gfc::active_alerts);
 }

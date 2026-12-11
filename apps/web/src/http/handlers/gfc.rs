@@ -1,4 +1,5 @@
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_exposure::headcount::{PresenceSnapshot, headcount};
 use gfc_exposure::route::check_route_exposure;
@@ -65,6 +66,13 @@ pub fn shared_ledger() -> Option<&'static SharedLedger> {
     let created = SharedLedger::with_seed([0x5A; 32]).ok()?;
     let _ = GLOBAL_LEDGER.set(created);
     GLOBAL_LEDGER.get()
+}
+
+fn current_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[laravel::input]
@@ -479,6 +487,14 @@ pub struct AlertVerifyHttpRequest {
     pub now_unix: u64,
 }
 
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct ActiveAlertsQuery {
+    pub mode: Option<String>,
+    pub volcano_code: Option<String>,
+    pub now_unix: Option<u64>,
+}
+
 pub fn issue_alert_with_state(state: &SharedLedger, payload: AlertIssueHttpRequest) -> Json<serde_json::Value> {
     let mode = match resolve_alert_mode(payload.mode.as_deref()) {
         Ok(m) => m,
@@ -621,6 +637,83 @@ pub async fn verify_alert(Json(payload): Json<AlertVerifyHttpRequest>) -> Json<s
         }));
     };
     verify_alert_with_state(state, payload)
+}
+
+pub fn active_alerts_with_state(state: &SharedLedger, query: ActiveAlertsQuery) -> Json<serde_json::Value> {
+    let expected_mode = match resolve_alert_mode(query.mode.as_deref()) {
+        Ok(m) => m,
+        Err(msg) => {
+            return Json(json!({
+                "ok": false,
+                "error": msg
+            }));
+        }
+    };
+
+    let now_unix = query.now_unix.unwrap_or_else(current_unix_secs);
+    let volcano_filter = query
+        .volcano_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_uppercase);
+
+    let Ok(guard) = state.inner.read() else {
+        return Json(json!({
+            "ok": false,
+            "error": "ledger state lock poisoned"
+        }));
+    };
+
+    let signer_public_key = guard.receipt_signer.public_key().to_vec();
+    let items: Vec<serde_json::Value> = guard
+        .active_alerts
+        .iter()
+        .filter(|alert| {
+            let expires_at = alert.gfc_signed_at.saturating_add(alert.ttl_secs);
+            let mode_matches = alert.mode == expected_mode;
+            let not_expired = now_unix <= expires_at;
+            let volcano_matches = volcano_filter
+                .as_deref()
+                .map(|code| alert.volcano_code.eq_ignore_ascii_case(code))
+                .unwrap_or(true);
+            mode_matches && not_expired && volcano_matches
+        })
+        .filter_map(|alert| {
+            let signed_alert_json = serde_json::to_string(alert).ok()?;
+            Some(json!({
+                "alert_id": alert.alert_id,
+                "mode": alert.mode,
+                "source": alert.source,
+                "volcano_code": alert.volcano_code,
+                "level_text": alert.level_text,
+                "recommendation_text": alert.recommendation_text,
+                "zone_ref": alert.zone_ref,
+                "expires_at": alert.gfc_signed_at.saturating_add(alert.ttl_secs),
+                "signed_alert": alert,
+                "signed_alert_json": signed_alert_json,
+            }))
+        })
+        .collect();
+
+    Json(json!({
+        "ok": true,
+        "mode": expected_mode,
+        "now_unix": now_unix,
+        "signer_public_key": signer_public_key,
+        "count": items.len(),
+        "alerts": items,
+    }))
+}
+
+pub async fn active_alerts(Query(query): Query<ActiveAlertsQuery>) -> Json<serde_json::Value> {
+    let Some(state) = shared_ledger() else {
+        return Json(json!({
+            "ok": false,
+            "error": "failed to initialize shared ledger state"
+        }));
+    };
+    active_alerts_with_state(state, query)
 }
 
 #[cfg(test)]
@@ -866,7 +959,6 @@ mod tests {
         let rec_text =
             "Masyarakat di sekitar Gunung Marapi tidak diperbolehkan memasuki radius 3 km dari Kawah Verbeek.";
 
-        // 1. Terbitkan peringatan LIVE resmi
         let Json(issued) = issue_alert_with_state(
             &state,
             AlertIssueHttpRequest {
@@ -887,7 +979,6 @@ mod tests {
         assert_eq!(issued["active_alert_count"], json!(1));
         let alert_json = issued["signed_alert_json"].as_str().unwrap().to_owned();
 
-        // 2. Verifikasi sukses pada mode LIVE sebelum TTL kedaluwarsa
         let Json(verified_ok) = verify_alert_with_state(
             &state,
             AlertVerifyHttpRequest {
@@ -901,7 +992,6 @@ mod tests {
         assert_eq!(verified_ok["verified"], json!(true));
         assert_eq!(verified_ok["recommendation_text"], json!(rec_text));
 
-        // 3. Tolak jika mode yang diharapkan tidak sesuai (SIMULASI vs LIVE)
         let Json(mode_mismatch) = verify_alert_with_state(
             &state,
             AlertVerifyHttpRequest {
@@ -914,7 +1004,6 @@ mod tests {
         assert_eq!(mode_mismatch["ok"], json!(false));
         assert_eq!(mode_mismatch["verified"], json!(false));
 
-        // 4. Tolak jika teks rekomendasi diubah 1 karakter saja
         let tampered_json = alert_json.replace("Kawah Verbeek.", "Kawah Verbeek!");
         let Json(tampered_res) = verify_alert_with_state(
             &state,
@@ -927,5 +1016,81 @@ mod tests {
         );
         assert_eq!(tampered_res["ok"], json!(false));
         assert_eq!(tampered_res["verified"], json!(false));
+    }
+
+    #[test]
+    fn active_alerts_feed_filters_by_mode_volcano_and_ttl() {
+        let state = SharedLedger::with_seed([0x5A; 32]).unwrap();
+
+        // Terbitkan 1 peringatan LIVE (MAR, berlaku hingga 1_796_860_610)
+        let _ = issue_alert_with_state(
+            &state,
+            AlertIssueHttpRequest {
+                alert_id: "alert-live-mar-01".to_owned(),
+                mode: Some("LIVE".to_owned()),
+                source: None,
+                volcano_code: "MAR".to_owned(),
+                level_text: "Level III (Siaga)".to_owned(),
+                recommendation_text: "Radius bahaya 3 km dari Kawah Verbeek.".to_owned(),
+                magma_published_at: 1_796_860_000,
+                gfc_fetched_at: 1_796_860_005,
+                gfc_signed_at: 1_796_860_010,
+                ttl_secs: 600,
+                zone_ref: "marapi-krb-3km".to_owned(),
+            },
+        );
+
+        // Terbitkan 1 peringatan SIMULASI (SMR, berlaku hingga 1_796_861_210)
+        let _ = issue_alert_with_state(
+            &state,
+            AlertIssueHttpRequest {
+                alert_id: "alert-sim-smr-01".to_owned(),
+                mode: Some("SIMULASI".to_owned()),
+                source: None,
+                volcano_code: "SMR".to_owned(),
+                level_text: "Level IV (Awas) [SIMULASI]".to_owned(),
+                recommendation_text: "Simulasi evakuasi warga KRB sektor tenggara 5 km.".to_owned(),
+                magma_published_at: 1_796_860_000,
+                gfc_fetched_at: 1_796_860_005,
+                gfc_signed_at: 1_796_860_010,
+                ttl_secs: 1200,
+                zone_ref: "semeru-krb-5km".to_owned(),
+            },
+        );
+
+        // 1. Feed LIVE hanya memuat alert-live-mar-01 sebelum TTL berakhir
+        let Json(live_feed) = active_alerts_with_state(
+            &state,
+            ActiveAlertsQuery {
+                mode: Some("LIVE".to_owned()),
+                volcano_code: None,
+                now_unix: Some(1_796_860_500),
+            },
+        );
+        assert_eq!(live_feed["ok"], json!(true));
+        assert_eq!(live_feed["count"], json!(1));
+        assert_eq!(live_feed["alerts"][0]["alert_id"], json!("alert-live-mar-01"));
+
+        // 2. Setelah TTL LIVE berakhir pada 1_796_860_700 -> feed LIVE kosong, feed SIMULASI masih aktif
+        let Json(live_expired) = active_alerts_with_state(
+            &state,
+            ActiveAlertsQuery {
+                mode: Some("LIVE".to_owned()),
+                volcano_code: None,
+                now_unix: Some(1_796_860_700),
+            },
+        );
+        assert_eq!(live_expired["count"], json!(0));
+
+        let Json(sim_feed) = active_alerts_with_state(
+            &state,
+            ActiveAlertsQuery {
+                mode: Some("SIMULASI".to_owned()),
+                volcano_code: Some("smr".to_owned()),
+                now_unix: Some(1_796_860_700),
+            },
+        );
+        assert_eq!(sim_feed["count"], json!(1));
+        assert_eq!(sim_feed["alerts"][0]["alert_id"], json!("alert-sim-smr-01"));
     }
 }
