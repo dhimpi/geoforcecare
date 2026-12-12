@@ -9,8 +9,8 @@ maupun uji penetrasi ke sana).
 | Lapis | Isi | Lokasi |
 |---|---|---|
 | A. Protokol | Encrypt-then-MAC (AES-128 keystream + AES-CMAC dipotong 40 bit), pseudonim berotasi tiap 15 menit, jendela epoch | `crates/gfc-protocol`, `docs/PROTOCOL.md` |
-| B. Akar kepercayaan | Kunci akar Ed25519 (file di luar repo, 0600; produksi: HSM + threshold 3-dari-5), kunci wilayah, kredensial perangkat ECDSA P-256 di Android Keystore, daftar pencabutan bernomor urut, log transparansi berantai hash | `crates/gfc-trust` |
-| C. Transport & API | TLS 1.3 (`rustls`), autentikasi tanda tangan perangkat, unggahan idempoten (ID deterministik), tanda terima Merkle, rate limit per perangkat & IP, batas body (256 KB untuk bundel), validasi semua input, RBAC, 2FA admin | `apps/web`, `crates/gfc-ledger` |
+| B. Akar kepercayaan | Kunci akar Ed25519 (target: file di luar repo, 0600; **saat ini** seed heksadesimal dari env, lihat ADR-0006; produksi: HSM + threshold 3-dari-5), kunci wilayah, kredensial perangkat ECDSA P-256 di Android Keystore, daftar pencabutan bernomor urut, log transparansi berantai hash | `crates/gfc-trust` |
+| C. Transport & API | TLS 1.3 (`rustls`), autentikasi tanda tangan perangkat, unggahan idempoten (ID deterministik), tanda terima Merkle, rate limit per IP di semua route, batas body (256 KB untuk bundel), validasi semua input, token admin constant-time; RBAC dan 2FA admin: target, belum dibuat | `apps/web`, `crates/gfc-ledger` |
 | D. Peringatan | `SignedAlert` Ed25519 atas encoding kanonik + TTL; teks resmi verbatim; ponsel menolak yang tidak valid/kedaluwarsa | `crates/gfc-trust`, `android/` |
 | E. Privasi | Kepatuhan **UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP)**: NIK tidak masuk ledger (hanya `booking_token`); minimisasi data (lihat §1.1); enkripsi saat tersimpan; retensi terbatas (data perjalanan dihapus setelah periode retensi, sisakan agregat anonim); persetujuan saat booking; log akses; rencana DPIA | seluruh sistem |
 | F. Kepatuhan lomba | Lihat `docs/COMPLIANCE.md` | — |
@@ -29,19 +29,20 @@ bukan untuk profil komersial. Sesuai asas minimisasi data UU PDP:
 - **Log transparansi berisi bukti teknis.** `transparency_log` mencatat hash entri, ID teknis, dan
   metadata peristiwa; bukan data pribadi pendaki.
 - **Retensi dan akses.** Data perjalanan dihapus setelah periode retensi; yang tersisa hanya agregat
-  anonim. Akses ke data lokasi dibatasi (RBAC + log akses) dan dicatat untuk audit.
+  anonim. Akses ke data lokasi dibatasi dan dicatat untuk audit (target: RBAC + log akses; saat ini
+  satu token admin dan `audit_log` append-only).
 
 ## 2. Threat model
 
 | Ancaman | Mitigasi |
 |---|---|
 | Beacon palsu | MAC 40 bit + batas verifikasi gagal + deteksi anomali |
-| Replay / relay dari lokasi lain | Jendela epoch (epoch penuh ikut MAC) + cek jarak GPS relay vs posisi klaim |
+| Replay / relay dari lokasi lain | Jendela epoch (epoch penuh ikut MAC) + duplikat `(trip, epoch, menit)` di dalam satu bundel. Cek jarak GPS relay vs posisi klaim dan replay lintas bundel **belum aktif** di endpoint ingest (ADR-0006) |
 | Peringatan palsu | Ed25519 + TTL; ponsel menolak yang tidak valid |
 | Pelacakan pendaki | ID berotasi per 15 menit + payload terenkripsi |
 | Farming kredit relay / akun bodong | Kredit hanya untuk observasi valid & pertama, terikat booking |
 | Relay jahat membuang data | Spray-and-wait (multi-salinan) + batch bertanda tangan |
-| Penyalahgunaan orang dalam | Log transparansi + RBAC + log akses |
+| Penyalahgunaan orang dalam | Log transparansi (append-only lewat trigger, tanpa cabang) + log audit. STH belum disimpan berkala (ADR-0006); RBAC: target |
 | Kunci akar bocor | Offline/terpisah, threshold (produksi), prosedur rotasi |
 | DoS ingest | Rate limit, batas body, verifikasi murah sebelum kerja mahal |
 | Kredensial atau token MAGMA bocor | Hanya di `.env` (0600) dan state token (0600, di luar repo); gitleaks pada seluruh riwayat; pesan galat tanpa URL login; aturan tim §5.1; lapor panitia (KTK §2.7) |

@@ -101,6 +101,8 @@ Alur server (CLAUDE.md §6.1):
 4. Tolak bila: MAC salah, di luar jendela epoch, duplikat `(pid, epoch, minute)`, atau tidak wajar
    (jarak GPS relay ke posisi klaim > jangkauan BLE; kecepatan mustahil). Penghitung penolakan:
    `bad_mac`, `replay`, `implausible`, `revoked`, `out_of_window` (`gfc_ledger::reject::RejectReason`).
+   **Status di endpoint ingest:** duplikat dan kecepatan saat ini hanya diperiksa di dalam satu bundel,
+   dan cek jarak belum aktif karena lokasi jalur belum disambungkan (`NoopTrailLocator`). Lihat ADR-0006.
 
 ## 7. Posisi & baterai
 
