@@ -50,8 +50,10 @@ sudah ada (`alert_id`, `frag_idx` 0–6, `payload` 11 byte).
 
 - `K_device` masih diterima dari klien saat registrasi trip (kontrak lama);
   dicatat sebagai TODO migrasi ke `device_id` + master key.
-- Worker MAGMA di luar scope: `/live/volcanoes` menyajikan data tersimpan dan
-  `503` bila kosong, tidak mengarang data.
+- Worker MAGMA dari branch `rafiqalha/magma-web` sudah di-merge: satu-satunya
+  endpoint status LIVE adalah `/live/status` (`MagmaHub`, data apa adanya +
+  atribusi); endpoint lama `/live/volcanoes` dihapus agar tidak ada dua sumber.
+  `503` bila data belum tersedia, tidak mengarang data.
 - `crates/gfc-ffi/tests/cross_lang_vectors.rs` menulis fixture
   `tests/vectors/ffi_cross_lang_v1.json` setiap kali dijalankan dengan
   `P256TestSigner::generate()` acak, sehingga file berubah non-deterministik.

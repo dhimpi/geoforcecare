@@ -303,9 +303,6 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     let again = app.get("/api/v1/gfc/alerts/alert-live-1/fragments").await.json();
     assert_eq!(again["count"], json!(7), "{again}");
 
-    // The live feed now serves the stored LIVE alert instead of "no data".
-    app.get("/api/v1/gfc/live/volcanoes").await.assert_status(200);
-
     // 4. Admin routes require a token and keep a valid audit chain.
     reset_db().await;
     app.post("/api/v1/gfc/alerts/issue")
@@ -446,12 +443,4 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     assert_eq!(synced["revocation"]["device_status"], json!("ok"), "{synced}");
     assert!(synced["hazard_zones"].is_array(), "{synced}");
     assert!(synced["regions"].is_array(), "{synced}");
-
-    // 8. Live feed reports no data instead of fabricating when empty.
-    reset_db().await;
-    let empty = app.get("/api/v1/gfc/live/volcanoes").await;
-    empty.assert_status(503);
-    let empty = empty.json();
-    assert_eq!(empty["ok"], json!(false), "{empty}");
-    assert_eq!(empty["error"], json!("data MAGMA belum tersedia"), "{empty}");
 }

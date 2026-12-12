@@ -31,7 +31,6 @@ use crate::repositories::{alerts, audits, devices, mode_str, observations, trans
 
 const MAX_WAYPOINTS: usize = 1000;
 const MAX_SYNC_SKEW_SECS: u64 = 300;
-const MAGMA_STALE_AFTER_SECS: u64 = 900;
 
 type ApiResponse = (StatusCode, Json<serde_json::Value>);
 
@@ -1128,66 +1127,6 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
         "hazard_zones": hazard_zones,
         "regions": regions,
         "graph_version": serde_json::Value::Null,
-    }))
-}
-
-#[derive(Debug, db::FromRow)]
-struct LiveVolcanoRow {
-    volcano_code: String,
-    level_text: String,
-    recommendation_text: String,
-    source: String,
-    magma_published_at: i64,
-    gfc_fetched_at: i64,
-    gfc_signed_at: i64,
-}
-
-pub async fn live_volcanoes() -> ApiResponse {
-    let rows = match db::query!(
-        r#"
-        SELECT DISTINCT ON (volcano_code)
-            volcano_code, level_text, recommendation_text, source,
-            magma_published_at, gfc_fetched_at, gfc_signed_at
-        FROM signed_alerts
-        WHERE mode = 'LIVE'
-        ORDER BY volcano_code, gfc_signed_at DESC
-        "#
-    )
-    .select_as::<LiveVolcanoRow>()
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-
-    if rows.is_empty() {
-        return err_json(StatusCode::SERVICE_UNAVAILABLE, "data MAGMA belum tersedia");
-    }
-
-    let now = now_secs();
-    let volcanoes: Vec<serde_json::Value> = rows
-        .into_iter()
-        .map(|row| {
-            let fetched_at = u64::try_from(row.gfc_fetched_at).unwrap_or(0);
-            json!({
-                "volcano_code": row.volcano_code,
-                "level_text": row.level_text,
-                "recommendation_text": row.recommendation_text,
-                "source": row.source,
-                "magma_published_at": row.magma_published_at,
-                "gfc_fetched_at": row.gfc_fetched_at,
-                "gfc_signed_at": row.gfc_signed_at,
-                "stale": now.saturating_sub(fetched_at) > MAGMA_STALE_AFTER_SECS,
-            })
-        })
-        .collect();
-
-    ok_json(json!({
-        "ok": true,
-        "attribution": "MAGMA Indonesia, PVMBG",
-        "disclaimer": "Bukan kanal peringatan resmi PVMBG",
-        "generated_at": now,
-        "volcanoes": volcanoes,
     }))
 }
 

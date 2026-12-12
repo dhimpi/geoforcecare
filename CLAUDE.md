@@ -425,12 +425,12 @@ Transport: **Unix domain socket** (`GFC_ML_SOCKET`). Stub Rust via `tonic` build
 ### 7.3 Route (prefix `/api` untuk stateless)
 | Method | Path | Fungsi | Auth |
 |---|---|---|---|
-| POST | `/api/v1/bundles` | Ingest batch observasi relay | Tanda tangan perangkat |
-| GET | `/api/v1/sync` | Peringatan bertanda tangan + pencabutan + zona + versi graf | Tanda tangan perangkat |
-| POST | `/api/v1/devices/activate` | Aktivasi perangkat untuk trip (daftarkan public key) | Token booking |
-| POST | `/api/v1/booking/check` | Cek keterpaparan rute | Publik (rate limited) |
-| GET | `/api/v1/live/volcanoes` | Status MAGMA apa adanya + atribusi | Publik |
-| GET | `/api/v1/audit/log` | Log transparansi + signed tree head | Publik |
+| POST | `/api/v1/gfc/bundles` | Ingest batch observasi relay | Tanda tangan perangkat |
+| GET | `/api/v1/gfc/sync` | Peringatan bertanda tangan + pencabutan + zona + versi graf | Tanda tangan perangkat |
+| POST | `/api/v1/gfc/devices/activate` | Aktivasi perangkat untuk trip (daftarkan public key) | Token booking |
+| POST | `/api/v1/gfc/booking/check` | Cek keterpaparan rute | Publik (rate limited) |
+| GET | `/api/v1/gfc/live/status` | Status MAGMA apa adanya + atribusi | Publik |
+| GET | `/api/v1/gfc/audit/log` | Log transparansi + signed tree head | Publik |
 | — | Web (Inertia) | Live, Posko, Booking, Audit, Evaluasi, Simulasi | Sesi + RBAC |
 
 Batas ukuran body ketat (mis. 256 KB untuk bundel), rate limit per perangkat & IP, validasi semua field.

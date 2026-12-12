@@ -32,7 +32,6 @@ pub fn routes(route: &mut Router) {
     route
         .get("/v1/gfc/sync", gfc::sync)
         .middleware(Throttle::per_minute(120));
-    route.get("/v1/gfc/live/volcanoes", gfc::live_volcanoes);
     route.get("/v1/gfc/live/status", live_status::index);
     route.get("/v1/gfc/audit/log", gfc::audit_log);
     route.post("/v1/gfc/revocations/publish", gfc::publish_revocation);
