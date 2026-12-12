@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="t">
+<title id="t">GeoForceCare</title>
+<rect width="64" height="64" rx="14" fill="#0C1714"/>
+<path d="M10 50L32 14 M32 14L54 50 M10 50L54 50 M10 50L32 38 M32 38L54 50 M32 38L32 14" fill="none" stroke="#6FD9B8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="50" r="4.5" fill="#6FD9B8"/><circle cx="54" cy="50" r="4.5" fill="#6FD9B8"/><circle cx="32" cy="38" r="4.5" fill="#6FD9B8"/><circle cx="32" cy="14" r="6.5" fill="#F2A23C"/>
+</svg>

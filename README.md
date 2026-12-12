@@ -9,7 +9,7 @@ warning*): memetakan siapa berada di zona bahaya gunung api, bahkan saat sinyal 
 > GFC tidak memprakirakan, menafsirkan ulang, atau mengubah status gunung api, dan tidak
 > mengeluarkan perintah evakuasi (wewenang BPBD/pemda).
 
-Peserta **MAGMA API Hack 2026** (PVMBG / Badan Geologi). Status repo: **fondasi (9 Des 2026)** —
+Peserta **MAGMA API Hack 2026** (PVMBG / Badan Geologi). Status repo: **integrasi (13 Des 2026)** -
 lihat [Status](#status).
 
 ## Masalah
@@ -114,7 +114,7 @@ cp .env.example .env     # isi nilai lokal; .env tidak pernah di-commit
 just setup               # cek Rust, uv sync, stub gRPC, docker compose up -d db
 just check               # fmt, clippy, ruff, gitleaks
 just test                # Rust, ML, cek silang test vector
-just demo                # tersedia setelah Hari 3
+just demo                # belum tersedia; lihat bagian Status
 ```
 
 Windows: jalankan `just` dari Git Bash atau WSL2; stack penuh (Unix socket ML, fuzzing) di
@@ -124,7 +124,9 @@ port di `DATABASE_URL`.
 
 ## Akun demo per peran
 
-Belum tersedia (dibuat bersama `apps/web`, Hari 1–3): pendaki, petugas pos, posko SAR/BPBD, auditor.
+Tidak ada akun per peran. Operator memakai `GFC_ADMIN_TOKEN` pada header `Authorization`;
+pendaki memakai `booking_token` yang diterbitkan saat trip diregistrasi. Demo lokal memakai
+mode `SIMULASI` (`GFC_MAGMA_LIVE=false`).
 
 ## Video demo
 
@@ -141,8 +143,33 @@ Belum tersedia. Skenario uji untuk juri (T1–T6) ada di CLAUDE.md §10.4.
 
 ## Status
 
-Fondasi 9 Des 2026 (CLAUDE.md §16): struktur repo, workspace Rust, `gfc-protocol` lengkap (test vector,
-proptest, fuzz target, benchmark), kontrak gRPC, kerangka ML, dokumen wajib, CI.
+Per 13 Des 2026. Bagian "sudah berjalan" hanya memuat hal yang benar-benar ada di repo dan sudah
+dijalankan secara lokal; yang belum diuji atau belum diukur ditandai eksplisit.
+
+**Sudah berjalan**
+
+- `crates/`: `gfc-protocol` (codec 13 byte, vektor uji, proptest, fuzz, benchmark), `gfc-trust`
+  (Ed25519/P-256, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert`), `gfc-ledger`
+  (ingest 27 byte, dedup, tanda terima Merkle), `gfc-exposure` (zona resmi, headcount), `gfc-ffi`
+  (binding UniFFI), dan `gfc-sim` (replay sintetis + injeksi serangan).
+- `gfc-magma`: klien, poller, dan cache disk dengan guard login 1/jam serta atribusi. Demo lokal
+  memakai fixture SIMULASI (`GFC_MAGMA_LIVE=false`), bukan panggilan MAGMA langsung.
+- `apps/web` (Laravel Rust): registrasi trip, aktivasi perangkat, ingest bundel bertanda tangan,
+  `/sync` + verifikasi peringatan, penerbitan peringatan + log transparansi, halaman
+  Live/Posko/Booking/Audit/Evaluasi/Simulasi.
+- `android/`: beacon BLE, penyimpanan bundel DTN, aktivasi dengan Keystore, sinkronisasi dan
+  verifikasi `SignedAlert`, unggah bundel bertanda tangan. Diuji ujung-ke-ujung di emulator
+  terhadap backend lokal: aktivasi, sync, peringatan SIMULASI terverifikasi, serta unggah
+  1 observasi dengan tanda terima.
+- `apps/site`: situs publik terpisah dari konsol operator.
+
+**Belum selesai / belum diukur**
+
+- BLE/GATT antar-perangkat fisik belum diuji; konsumsi daya per mode masih **[BELUM DIUKUR]**.
+- Modul `ml/` masih kerangka (server gRPC dan paket kosong); model baterai, posisi, dan respons
+  belum diimplementasikan.
+- `just demo` belum tersedia; demo lokal masih dijalankan manual (backend + situs + emulator).
+- iOS, satelit/LoRa, dan TabPFN/Prithvi tetap di luar scope sprint ini.
 
 ## Lisensi & HKI
 

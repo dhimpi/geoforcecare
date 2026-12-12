@@ -233,6 +233,7 @@ fn assert_sync_shape(body: &Value) {
             "regions",
             "revocation",
             "server_time",
+            "signer_public_key_hex",
         ],
         "unexpected top-level keys: {body}"
     );
@@ -245,6 +246,13 @@ fn assert_sync_shape(body: &Value) {
     assert!(body["regions"].is_array(), "{body}");
     assert!(body["graph_version"].is_null(), "{body}");
     assert!(body["revocation"].is_object(), "{body}");
+    // The alert signer (receipt/EWS key, not the root key) travels with every
+    // sync so offline phones can verify `SignedAlert`.
+    assert_eq!(
+        body["signer_public_key_hex"],
+        json!(hex(&receipt_public_key())),
+        "{body}"
+    );
 }
 
 /// Asserts every served alert in `body` verifies against the authority key and

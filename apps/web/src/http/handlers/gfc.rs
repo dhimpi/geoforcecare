@@ -1418,6 +1418,10 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
         "mode": mode,
         "active_alerts": active_alerts,
         "ews_fragments": ews_fragments,
+        // The alert signer is the receipt/EWS key, not the offline root key.
+        // Clients need it to verify `SignedAlert` offline, so it travels with
+        // every sync response.
+        "signer_public_key_hex": encode_hex(&anchors.receipt_signer.public_key()),
         "revocation": {
             "seq_no": revocation.as_ref().map(|list| list.seq_no),
             "list": revocation,

@@ -13,7 +13,9 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        // `openapi.yaml` is the backend's published contract; formatting it here
+        // would rewrite a file this frontend does not own.
+        ignorePatterns: ['**/*.md', 'resources/views/**', 'openapi.yaml'],
     },
     plugins: lazyPlugins(() => [
         laravel({
