@@ -361,16 +361,32 @@ function VolcanoCard({ volcano }: { volcano: VolcanoSummary }) {
             </div>
 
             <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 p-4">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Status resmi (verbatim)</p>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Status resmi (verbatim)
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                        Tanggal berlaku:{' '}
+                        <span className="font-semibold text-slate-700">{volcano.levelDate ?? 'Belum tersedia'}</span>
+                    </p>
+                </div>
                 <p className="mt-2 whitespace-pre-line text-sm font-semibold leading-6 text-slate-800">
                     {volcano.levelText ?? 'Belum tersedia'}
                 </p>
             </div>
 
             <div className="mt-3 rounded-xl border border-slate-100 p-4">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Rekomendasi resmi (verbatim)
-                </p>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Rekomendasi resmi (verbatim)
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                        {volcano.recommendationKind ?? 'Jenis laporan belum tersedia'}
+                        {volcano.recommendationNoticeNumber !== null && (
+                            <span className="font-mono"> · No. {volcano.recommendationNoticeNumber}</span>
+                        )}
+                    </p>
+                </div>
                 <p className="mt-2 whitespace-pre-line text-[11px] leading-5 text-slate-600">
                     {volcano.recommendationText ?? 'Belum ada rekomendasi terbit untuk gunung ini.'}
                 </p>
@@ -378,14 +394,24 @@ function VolcanoCard({ volcano }: { volcano: VolcanoSummary }) {
 
             <dl className="mt-4 grid gap-2 text-[11px] sm:grid-cols-2">
                 <div className="flex items-baseline justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2">
+                    <dt className="text-slate-400">Tanggal berlaku</dt>
+                    <dd className="text-right font-semibold text-slate-700">{volcano.levelDate ?? 'Belum tersedia'}</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2">
                     <dt className="text-slate-400">Tanggal terbit</dt>
                     <dd className="text-right font-semibold text-slate-700">
-                        {volcano.publishedAt ?? 'Belum tersedia'}
+                        {volcano.recommendationPublished ?? 'Belum tersedia'}
                     </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2">
-                    <dt className="text-slate-400">Jenis publikasi</dt>
+                    <dt className="text-slate-400">Jenis laporan</dt>
                     <dd className="text-right font-semibold text-slate-700">{volcano.recommendationKind ?? '—'}</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2">
+                    <dt className="text-slate-400">Nomor laporan</dt>
+                    <dd className="text-right font-mono text-[10px] font-semibold text-slate-700">
+                        {volcano.recommendationNoticeNumber ?? '—'}
+                    </dd>
                 </div>
             </dl>
         </article>

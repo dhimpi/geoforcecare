@@ -8,9 +8,9 @@ use crate::config::services::TrustAnchors;
 use crate::http::handlers::{gfc, live_status};
 use crate::repositories::mode_str;
 
-/// Presentation layer only: these handlers read what the backend already keeps
-/// (MAGMA hub, ledger, transparency log) and hand it to the Inertia pages in the
-/// shape the components expect. No domain rule is re-implemented here.
+// Presentation layer only: these handlers read what the backend already keeps
+// (MAGMA hub, ledger, transparency log) and hand it to the Inertia pages in the
+// shape the components expect. No domain rule is re-implemented here.
 
 pub async fn live(hub: Inject<MagmaHub>) -> Page {
     let (status, Json(body)) = live_status::index(hub.clone()).await;
@@ -65,14 +65,12 @@ pub async fn live(hub: Inject<MagmaHub>) -> Page {
 }
 
 /// One volcano row, renamed for the page. Texts stay exactly as MAGMA wrote them.
+///
+/// ADR-0004 §3.1–3.2: the level's date ("tanggal berlaku", from `status-date`)
+/// and the recommendation's publication date ("tanggal terbit", from VAR) are
+/// different facts and are never merged into one field.
 fn volcano_props(row: &Value) -> Value {
     let recommendation = row.get("recommendation");
-    let published = recommendation
-        .and_then(|r| r.get("published"))
-        .cloned()
-        .filter(|v| !v.is_null())
-        .or_else(|| row.get("level_date").cloned())
-        .unwrap_or(Value::Null);
 
     json!({
         "code": row.get("code").cloned().unwrap_or(Value::Null),
@@ -81,6 +79,7 @@ fn volcano_props(row: &Value) -> Value {
         "longitude": row.get("longitude").cloned().unwrap_or(Value::Null),
         "levelRank": row.get("level").cloned().unwrap_or(Value::Null),
         "levelText": row.get("level_text").cloned().unwrap_or(Value::Null),
+        "levelDate": row.get("level_date").cloned().unwrap_or(Value::Null),
         "recommendationText": recommendation
             .and_then(|r| r.get("text"))
             .cloned()
@@ -89,7 +88,14 @@ fn volcano_props(row: &Value) -> Value {
             .and_then(|r| r.get("kind"))
             .cloned()
             .unwrap_or(Value::Null),
-        "publishedAt": published,
+        "recommendationPublished": recommendation
+            .and_then(|r| r.get("published"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        "recommendationNoticeNumber": recommendation
+            .and_then(|r| r.get("notice_number"))
+            .cloned()
+            .unwrap_or(Value::Null),
         "needsVerification": row
             .get("needs_verification")
             .cloned()

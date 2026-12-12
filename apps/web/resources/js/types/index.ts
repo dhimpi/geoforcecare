@@ -9,6 +9,10 @@ export type SharedProps = {
 /**
  * One volcano as the backend reports it. Texts come from MAGMA byte-for-byte;
  * `recommendationText` is null when the source has no published recommendation.
+ *
+ * ADR-0004 §3.1–3.2: `levelDate` is the level's "tanggal berlaku" from
+ * `status-date`; `recommendationPublished` is the VAR's own "tanggal terbit".
+ * They are independent facts and may differ.
  */
 export type VolcanoSummary = {
     code: string | null;
@@ -18,10 +22,15 @@ export type VolcanoSummary = {
     /** Official level magnitude 1–4, `null` when the source states none. */
     levelRank: number | null;
     levelText: string | null;
+    /** "Tanggal berlaku" for the level, from `status-date`, verbatim. */
+    levelDate: string | null;
     recommendationText: string | null;
+    /** Publication kind, e.g. `VAR`. */
     recommendationKind?: string | null;
-    /** Publication date of the level or recommendation, as published. */
-    publishedAt: string | null;
+    /** "Tanggal terbit" of the recommendation publication, verbatim. */
+    recommendationPublished: string | null;
+    /** Report number (`noticenumber`) of that publication. */
+    recommendationNoticeNumber: string | null;
     /** `volcano/list` disagrees with `status-date`; show "perlu verifikasi". */
     needsVerification?: boolean;
 };

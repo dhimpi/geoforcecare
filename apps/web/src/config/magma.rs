@@ -109,10 +109,12 @@ fn seed_demo(source: &FixtureSource) {
 }
 
 fn status_date_json() -> serde_json::Value {
+    // The level's "tanggal berlaku" is deliberately different from the VAR date:
+    // ADR-0004 §3.1–3.2 keeps the two facts apart.
     let rows = [
-        ("Marapi", 2_i64, "2026-12-12"),
+        ("Marapi", 2_i64, "2025-11-04"),
         ("Ibu", 2, "2026-12-12"),
-        ("Semeru", 3, "2026-12-12"),
+        ("Semeru", 3, "2026-12-10"),
     ];
     let latest: Vec<serde_json::Value> = (1..=4)
         .map(|level| {
