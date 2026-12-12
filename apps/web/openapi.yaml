@@ -1,0 +1,225 @@
+openapi: 3.1.0
+info:
+  title: GeoForceCare API
+  version: 1.0.0
+  description: |
+    Kontrak endpoint stateless GFC. `GET /v1/gfc/sync` dijabarkan di sini; bentuk
+    respons identik untuk mode LIVE dan SIMULASI. Lihat `docs/contracts/api.md`.
+servers:
+  - url: /api
+paths:
+  /v1/gfc/sync:
+    get:
+      summary: Peringatan bertanda tangan, revokasi, zona, dan region untuk perangkat
+      description: |
+        Mode aktif berasal dari konfigurasi server (`GFC_OPERATING_MODE`); parameter
+        kueri `mode` diabaikan. Perangkat harus aktivasi dan menandatangani
+        permintaan. Respons selalu berisi array (kosong sebagai `[]`).
+      operationId: syncDevice
+      parameters:
+        - name: volcano_code
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filter alert berdasarkan kode gunung (contoh `MAR`).
+        - name: X-GFC-Device-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{32}$'
+          description: ID perangkat (16 byte heks).
+        - name: X-GFC-Timestamp
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+          description: Unix detik; selisih terhadap jam server ≤ 300 detik.
+        - name: X-GFC-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]+$'
+          description: ECDSA P-256 (DER heks) atas `GFC/v1/sync ‖ device_id ‖ timestamp_u64_be`.
+      responses:
+        '200':
+          description: Status sinkronisasi perangkat.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResponse'
+        '400':
+          description: Header tidak valid (heks/format/panjang).
+        '401':
+          description: Tanda tangan hilang, skew di luar batas, atau tanda tangan salah.
+        '403':
+          description: Perangkat belum aktivasi atau sertifikat tidak valid.
+components:
+  schemas:
+    SignedAlert:
+      type: object
+      required:
+        - alert_id
+        - mode
+        - source
+        - volcano_code
+        - level_text
+        - recommendation_text
+        - magma_published_at
+        - gfc_fetched_at
+        - gfc_signed_at
+        - ttl_secs
+        - zone_ref
+        - signature
+      properties:
+        alert_id:
+          type: string
+        mode:
+          type: string
+          enum: [LIVE, SIMULASI]
+        source:
+          type: string
+        volcano_code:
+          type: string
+        level_text:
+          type: string
+        recommendation_text:
+          type: string
+        magma_published_at:
+          type: integer
+          format: int64
+        gfc_fetched_at:
+          type: integer
+          format: int64
+        gfc_signed_at:
+          type: integer
+          format: int64
+        ttl_secs:
+          type: integer
+          format: int64
+        zone_ref:
+          type: string
+        signature:
+          type: array
+          items:
+            type: integer
+            format: uint8
+          minItems: 64
+          maxItems: 64
+    EwsFragments:
+      type: object
+      required: [alert_id, fragment_len, fragments]
+      properties:
+        alert_id:
+          type: string
+        fragment_len:
+          type: integer
+          const: 11
+        fragments:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            type: string
+            pattern: '^[0-9a-fA-F]{22}$'
+    RevocationList:
+      type: object
+      properties:
+        seq_no:
+          type: integer
+          format: int64
+        published_at:
+          type: integer
+          format: int64
+        revoked_device_ids:
+          type: array
+          items:
+            type: array
+            items:
+              type: integer
+              format: uint8
+        revoked_trip_ids:
+          type: array
+          items:
+            type: array
+            items:
+              type: integer
+              format: uint8
+        signature:
+          type: array
+          items:
+            type: integer
+            format: uint8
+    RevocationState:
+      type: object
+      required: [device_status, device_id_hex]
+      properties:
+        seq_no:
+          type: [integer, 'null']
+          format: int64
+        list:
+          oneOf:
+            - $ref: '#/components/schemas/RevocationList'
+            - type: 'null'
+        device_status:
+          type: string
+          enum: [ok, revoked]
+        device_id_hex:
+          type: string
+    Region:
+      type: object
+      required: [region_id, region_cert, root_public_key_hex]
+      properties:
+        region_id:
+          type: string
+        region_cert:
+          type: object
+          additionalProperties: true
+        root_public_key_hex:
+          type: string
+    SyncResponse:
+      type: object
+      required:
+        - ok
+        - server_time
+        - mode
+        - active_alerts
+        - ews_fragments
+        - revocation
+        - hazard_zones
+        - regions
+        - graph_version
+      properties:
+        ok:
+          type: boolean
+          const: true
+        server_time:
+          type: integer
+          format: int64
+        mode:
+          type: string
+          enum: [LIVE, SIMULASI]
+        active_alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SignedAlert'
+        ews_fragments:
+          type: array
+          items:
+            $ref: '#/components/schemas/EwsFragments'
+        revocation:
+          $ref: '#/components/schemas/RevocationState'
+        hazard_zones:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        regions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Region'
+        graph_version:
+          type: [integer, 'null']

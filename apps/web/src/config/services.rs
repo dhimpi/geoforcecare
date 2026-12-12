@@ -10,6 +10,8 @@ pub struct TrustAnchors {
     pub region_signer: gfc_trust::cert::Ed25519Signer,
     pub receipt_signer: gfc_trust::cert::Ed25519Signer,
     pub admin_token: Option<String>,
+    /// Server-configured active mode for trust sync. Never derived from client input.
+    pub operating_mode: gfc_exposure::OperationalMode,
 }
 
 #[laravel::container::singleton]
@@ -30,6 +32,7 @@ async fn trust_anchors(config: Section<Gfc>) -> laravel::Result<TrustAnchors> {
         DEVICE_CERT_TTL_SECS,
     )?;
     let root_public_key = root.public_key();
+    let operating_mode = parse_operating_mode(&config.operating_mode)?;
 
     Ok(TrustAnchors {
         root_signer: root,
@@ -38,7 +41,20 @@ async fn trust_anchors(config: Section<Gfc>) -> laravel::Result<TrustAnchors> {
         region_signer,
         receipt_signer,
         admin_token: config.admin_token.clone(),
+        operating_mode,
     })
+}
+
+/// Parses `GFC_OPERATING_MODE`. Defaults to SIMULASI; `LIVE` must be explicit.
+/// Any other value is a startup error so a typo never silently runs SIMULASI.
+fn parse_operating_mode(raw: &str) -> laravel::Result<gfc_exposure::OperationalMode> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "" | "SIMULASI" | "SIMULATION" => Ok(gfc_exposure::OperationalMode::Simulasi),
+        "LIVE" => Ok(gfc_exposure::OperationalMode::Live),
+        other => Err(laravel::Error::msg(format!(
+            "GFC_OPERATING_MODE must be LIVE or SIMULASI, got {other}"
+        ))),
+    }
 }
 
 fn decode_seed(name: &str, raw: Option<&str>) -> laravel::Result<[u8; 32]> {
@@ -116,6 +132,12 @@ pub struct Gfc {
     /// Region identifier embedded in issued device certificates.
     #[env("GFC_REGION_ID", default = "tn-semeru")]
     pub region_id: String,
+
+    /// Active operational mode for trust sync (`LIVE` or `SIMULASI`). Defaults
+    /// to SIMULASI; LIVE must be set explicitly by the operator and is never
+    /// taken from client input (query, header, or body).
+    #[env("GFC_OPERATING_MODE", default = "SIMULASI")]
+    pub operating_mode: String,
 
     /// Redis key that stores the highest EWS alert id accepted so far.
     #[env("GFC_EWS_LAST_ALERT_ID_KEY", default = "gfc:ews:last_alert_id")]

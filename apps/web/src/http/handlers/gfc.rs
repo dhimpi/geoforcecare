@@ -968,10 +968,11 @@ pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<
     }))
 }
 
+/// Query parameters for `/v1/gfc/sync`. Deliberately has no `mode`: the active
+/// mode is server configuration (`GFC_OPERATING_MODE`), never client input.
 #[laravel::query]
 #[derive(Debug, Default)]
 pub struct SyncQuery {
-    pub mode: Option<String>,
     pub volcano_code: Option<String>,
 }
 
@@ -1011,9 +1012,6 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
         Ok(None) => return err_json(StatusCode::FORBIDDEN, "device is not activated"),
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
-    if device.revoked {
-        return err_json(StatusCode::FORBIDDEN, "device has been revoked");
-    }
     if device
         .cert_json
         .verify_chain(&anchors.root_public_key, &anchors.region_cert, now)
@@ -1030,10 +1028,9 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
         return err_json(StatusCode::UNAUTHORIZED, "invalid device signature");
     }
 
-    let mode = match resolve_mode(query.mode.as_deref()) {
-        Ok(mode) => mode,
-        Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
-    };
+    // The active mode comes from server configuration only (never the query,
+    // header, or body), so a client cannot promote itself to LIVE.
+    let mode = anchors.operating_mode;
     let alert_mode = match mode {
         OperationalMode::Live => AlertMode::Live,
         OperationalMode::Simulasi => AlertMode::Simulasi,
@@ -1048,19 +1045,38 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
         Ok(alerts) => alerts,
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
-    let revoked = match transparency::latest_revocation().await {
+    let revocation = match transparency::latest_revocation().await {
         Ok(list) => list,
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
-    let stored_zones = match zones::list_zones(mode).await {
+    let hazard_zones = match zones::list_zones(mode).await {
         Ok(zones) => zones,
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
 
-    // Setiap peringatan aktif menyertakan 7 fragmen EWS ringkas (ADR-0005) yang
-    // tersimpan, agar klien offline cukup merakit 77 byte tanpa menghitung ulang.
-    let mut alert_items = Vec::with_capacity(active.len());
-    for alert in active {
+    // A revoked device still authenticates (it holds its P-256 key) but is told
+    // so via `device_status` rather than being locked out of its own trust state.
+    let mut device_revoked = device.revoked;
+    if let Some(list) = &revocation {
+        if list.revoked_device_ids.contains(&device_id) {
+            device_revoked = true;
+        }
+        if let Some(trip_id) = device
+            .trip_id
+            .as_deref()
+            .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
+            && list.revoked_trip_ids.contains(&trip_id)
+        {
+            device_revoked = true;
+        }
+    }
+
+    // Each active alert is served verbatim (SignedAlert as-is) alongside its 7
+    // stored compact-EWS fragments, in a stable order (gfc_signed_at DESC,
+    // alert_id ASC). Arrays are always present, never null or omitted.
+    let mut active_alerts = Vec::with_capacity(active.len());
+    let mut ews_fragments = Vec::with_capacity(active.len());
+    for alert in &active {
         let fragments = match alerts::list_fragments(&alert.alert_id).await {
             Ok(fragments) => fragments,
             Err(error) => {
@@ -1068,22 +1084,34 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
             }
         };
         let fragments_hex: Vec<String> = fragments.iter().map(|f| encode_hex(f)).collect();
-        let signed_alert_json = serde_json::to_string(&alert).unwrap_or_default();
-        alert_items.push(json!({
-            "signed_alert": alert,
-            "signed_alert_json": signed_alert_json,
-            "ews_fragments": fragments_hex,
-            "ews_fragment_len": gfc_protocol::EWS_FRAGMENT_LEN,
+        active_alerts.push(json!(alert));
+        ews_fragments.push(json!({
+            "alert_id": alert.alert_id.clone(),
+            "fragment_len": gfc_protocol::EWS_FRAGMENT_LEN,
+            "fragments": fragments_hex,
         }));
     }
 
+    let regions = vec![json!({
+        "region_id": anchors.region_cert.region_id.clone(),
+        "region_cert": &anchors.region_cert,
+        "root_public_key_hex": encode_hex(&anchors.root_public_key),
+    })];
+
     ok_json(json!({
         "ok": true,
-        "mode": mode,
         "server_time": now,
-        "alerts": alert_items,
-        "revocation": revoked,
-        "zones": stored_zones,
+        "mode": mode,
+        "active_alerts": active_alerts,
+        "ews_fragments": ews_fragments,
+        "revocation": {
+            "seq_no": revocation.as_ref().map(|list| list.seq_no),
+            "list": revocation,
+            "device_status": if device_revoked { "revoked" } else { "ok" },
+            "device_id_hex": encode_hex(&device_id),
+        },
+        "hazard_zones": hazard_zones,
+        "regions": regions,
         "graph_version": serde_json::Value::Null,
     }))
 }

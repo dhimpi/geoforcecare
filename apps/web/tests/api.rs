@@ -425,18 +425,27 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     // A SIMULASI alert appears in sync with its 7 compact-EWS fragments.
     issue_alert(&app, "alert-sim-sync", "SIMULASI").await;
     let synced = app
-        .get("/api/v1/gfc/sync?mode=SIMULASI")
+        .get("/api/v1/gfc/sync")
         .header("x-gfc-device-id", hex(&DEVICE_ID))
         .header("x-gfc-timestamp", timestamp.to_string())
         .header("x-gfc-signature", hex(&signature))
         .await
         .json();
     assert_eq!(synced["ok"], json!(true), "{synced}");
+    assert_eq!(synced["mode"], json!("SIMULASI"), "{synced}");
     assert_eq!(
-        synced["alerts"][0]["ews_fragments"].as_array().map(Vec::len),
+        synced["active_alerts"][0]["alert_id"],
+        json!("alert-sim-sync"),
+        "{synced}"
+    );
+    assert_eq!(
+        synced["ews_fragments"][0]["fragments"].as_array().map(Vec::len),
         Some(7),
         "{synced}"
     );
+    assert_eq!(synced["revocation"]["device_status"], json!("ok"), "{synced}");
+    assert!(synced["hazard_zones"].is_array(), "{synced}");
+    assert!(synced["regions"].is_array(), "{synced}");
 
     // 8. Live feed reports no data instead of fabricating when empty.
     reset_db().await;

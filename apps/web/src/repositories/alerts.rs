@@ -103,7 +103,7 @@ pub async fn list_active(
         WHERE mode = {mode}
           AND (gfc_signed_at + ttl_secs) >= {now_unix}
           AND ({volcano_code}::text IS NULL OR UPPER(volcano_code) = UPPER({volcano_code}::text))
-        ORDER BY gfc_signed_at DESC
+        ORDER BY gfc_signed_at DESC, alert_id ASC
         "#
     )
     .select_as::<AlertRow>()
