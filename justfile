@@ -123,6 +123,12 @@ gen-vectors:
     cargo run -q -p gfc-protocol --example gen_vectors > crates/gfc-protocol/tests/vectors.json
     @echo "vectors.json dibangkitkan ulang; jalankan 'just test-rust protocol-xcheck' lalu tinjau diff."
 
+# Bangkitkan ulang fixture vektor UniFFI (HANYA bila layout vektor sengaja diubah).
+# Fixture memuat kunci P-256 acak, jadi hasilnya tidak bisa direproduksi byte-per-byte.
+ffi-vectors:
+    cargo test -p gfc-ffi --test cross_lang_vectors -- --ignored generate_cross_language_ffi_vectors
+    @echo "fixture UniFFI dibangkitkan ulang; jalankan 'just test-rust' lalu tinjau diff."
+
 _rust-version:
     #!/usr/bin/env bash
     set -euo pipefail
