@@ -32,9 +32,28 @@ server yang menjadi acuan `relay_cert_json`.
   "device_id": [/* 16 byte */],
   "p256_public_key": [/* 65 byte, titik P-256 tak terkompresi */],
   "kind": "hiker",                // "hiker" (default) | "krb_resident"
-  "trip_id": [/* 16 byte */]       // wajib untuk hiker, dilarang untuk krb_resident
+  "trip_id": [/* 16 byte */],      // wajib untuk hiker, dilarang untuk krb_resident
+  "booking_token": "…"             // hiker tanpa operator: token dari trips/register
 }
 ```
+
+Siapa yang boleh mengaktifkan:
+
+- **Operator** (`Authorization: Bearer <GFC_ADMIN_TOKEN>`) untuk kedua `kind`,
+  mis. di basecamp. Header yang ada tetapi salah → `401`/`403`, dan **tidak
+  pernah** jatuh ke jalur `booking_token`.
+- **Perangkat pendaki sendiri** dengan `booking_token` trip-nya. Tanpa
+  kredensial → `401`; token salah → `403`.
+- `krb_resident` hanya lewat operator (`401` tanpa `Authorization`).
+
+`device_id` yang sudah ada hanya bisa diaktifkan ulang dengan kunci P-256,
+`kind`, dan `trip_id` yang sama, dan belum dicabut; selain itu `409` tanpa
+mengubah apa pun.
+
+`POST /api/v1/gfc/trips/register` wajib token operator (`401`/`403`), menolak
+`trip_id` yang sudah terdaftar (`409`, trip lama tidak ditimpa dan status
+cabutnya tidak direset), dan mengembalikan `booking_token` **sekali**; server
+hanya menyimpan SHA-256-nya.
 
 Respons `200`: `{ "ok": true, "device_id": [...], "trip_id": [...] | null,
 "region_id": "tn-semeru", "kind": "hiker" | "krb_resident", "cert": {DeviceCert} }`.

@@ -85,7 +85,11 @@ async fn register_trip(app: &Application, trip_id: [u8; 16], mode: Option<&str>)
         "mode": mode,
         "volcano_code": "MAR",
     });
-    let response = app.post("/api/v1/gfc/trips/register").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/trips/register")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     response.json()
 }
@@ -103,7 +107,11 @@ async fn activate_device(
         "p256_public_key": relay_p256.public_key_bytes(),
         "kind": "hiker",
     });
-    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     let value = response.json();
     serde_json::from_value(value["cert"].clone()).expect("certificate is returned")
@@ -121,7 +129,11 @@ async fn activate_krb_resident(
         "p256_public_key": relay_p256.public_key_bytes(),
         "kind": "krb_resident",
     });
-    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     let value = response.json();
     let cert = serde_json::from_value(value["cert"].clone()).expect("certificate is returned");
@@ -806,6 +818,108 @@ async fn sync_requires_valid_device_signature_and_serves_fragments(app: Applicat
     assert!(synced["regions"].is_array(), "{synced}");
 }
 
+/// Registration and activation need an operator or the trip's booking token, and
+/// never overwrite an existing trip or another device's key (review #1).
+#[laravel::test]
+async fn registration_and_activation_require_authorization_and_never_overwrite(app: Application) {
+    let registered = register_trip(&app, TRIP_ID, Some("LIVE")).await;
+    let booking_token = registered["booking_token"]
+        .as_str()
+        .expect("booking token returned once")
+        .to_owned();
+    assert!(booking_token.len() >= 40, "{registered}");
+
+    let epoch = epoch_of(now_secs());
+    let takeover = json!({
+        "trip_id": TRIP_ID.to_vec(),
+        "device_key": vec![0x99u8; 16],
+        "epoch_start": epoch,
+        "epoch_end": epoch + 1,
+        "mode": "SIMULASI",
+        "volcano_code": "MAR",
+    });
+    app.post("/api/v1/gfc/trips/register")
+        .json(&takeover)
+        .await
+        .assert_status(401);
+    app.post("/api/v1/gfc/trips/register")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&takeover)
+        .await
+        .assert_status(409);
+    let trip = TRIP_ID.to_vec();
+    let mode: Option<String> = db::query!("SELECT mode FROM trips WHERE trip_id = {trip}")
+        .scalar::<String>()
+        .await
+        .expect("mode query");
+    assert_eq!(mode.as_deref(), Some("LIVE"), "an existing trip is never overwritten");
+
+    let owner = P256TestSigner::generate().expect("p256 key");
+    let attacker = P256TestSigner::generate().expect("p256 key");
+    let hiker = |key: Vec<u8>, token: Option<&str>| {
+        json!({
+            "trip_id": TRIP_ID.to_vec(),
+            "device_id": DEVICE_ID.to_vec(),
+            "p256_public_key": key,
+            "kind": "hiker",
+            "booking_token": token,
+        })
+    };
+
+    // No credential at all, a wrong booking token, or a wrong operator header
+    // (which never falls back to the valid booking token in the body).
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), None))
+        .await
+        .assert_status(401);
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), Some("not-the-token")))
+        .await
+        .assert_status(403);
+    app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", "Bearer wrong-token")
+        .json(hiker(owner.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(403);
+
+    // The hiker's own device activates with its booking token...
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(200);
+    // ...a second key cannot take the same device id, even with the token...
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(attacker.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(409);
+    // ...nor even as operator; the owner may re-activate with the same key.
+    app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(hiker(attacker.public_key_bytes(), None))
+        .await
+        .assert_status(409);
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(200);
+    let device = DEVICE_ID.to_vec();
+    let stored_key: Option<Vec<u8>> = db::query!("SELECT public_key FROM devices WHERE id = {device}")
+        .scalar::<Vec<u8>>()
+        .await
+        .expect("key query");
+    assert_eq!(stored_key, Some(owner.public_key_bytes()), "the owner's key is kept");
+
+    // KRB residents are enrolled by an operator only.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "device_id": KRB_DEVICE_ID.to_vec(),
+            "p256_public_key": attacker.public_key_bytes(),
+            "kind": "krb_resident",
+        }))
+        .await
+        .assert_status(401);
+}
+
 #[laravel::test]
 async fn activation_enforces_device_role_and_trip_rules(app: Application) {
     register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
@@ -814,6 +928,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // Only "hiker" and "krb_resident" are accepted kinds.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": TRIP_ID.to_vec(),
             "device_id": DEVICE_ID.to_vec(),
@@ -825,6 +940,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // hiker (the default) is trip-bound: an absent trip_id is a 400.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "device_id": DEVICE_ID.to_vec(),
             "p256_public_key": key.clone(),
@@ -834,6 +950,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // An explicit hiker with an unknown trip is a 404.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": vec![0xABu8; 16],
             "device_id": DEVICE_ID.to_vec(),
@@ -845,6 +962,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // A krb_resident device must not carry a trip_id.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": TRIP_ID.to_vec(),
             "device_id": KRB_DEVICE_ID.to_vec(),
@@ -856,6 +974,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // A hiker with a live trip still activates.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": TRIP_ID.to_vec(),
             "device_id": DEVICE_ID.to_vec(),

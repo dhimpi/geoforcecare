@@ -493,7 +493,23 @@ pub struct TripRegisterHttpRequest {
     pub mountain_id: Option<String>,
 }
 
-pub async fn register_trip(Json(payload): Json<TripRegisterHttpRequest>) -> (StatusCode, Json<serde_json::Value>) {
+/// Hex SHA-256 of a booking token: the only form in which it is stored.
+fn booking_token_sha256(token: &str) -> String {
+    encode_hex(Sha256::digest(token.as_bytes()).as_slice())
+}
+
+/// Registers a trip. Operator only (admin token). An existing `trip_id` is never
+/// overwritten (`409`), so a client cannot replace a trip's key, mode, or epochs,
+/// nor revive a revoked trip (review #1). The response carries a fresh booking
+/// token once; the hiker's device presents it to `devices/activate`.
+pub async fn register_trip(anchors: Inject<TrustAnchors>, request: Request) -> ApiResponse {
+    if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
+        return response;
+    }
+    let payload: TripRegisterHttpRequest = match request.json() {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
     let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
         return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
     };
@@ -520,7 +536,8 @@ pub async fn register_trip(Json(payload): Json<TripRegisterHttpRequest>) -> (Sta
         .map(str::trim)
         .filter(|id| !id.is_empty());
 
-    if let Err(error) = trips::upsert_trip(
+    let booking_token = laravel::str::random(48);
+    match trips::insert_trip(
         &trip_id,
         &volcano_code,
         payload.epoch_start,
@@ -528,15 +545,19 @@ pub async fn register_trip(Json(payload): Json<TripRegisterHttpRequest>) -> (Sta
         mode,
         &k_dev,
         mountain_id,
+        &booking_token_sha256(&booking_token),
     )
     .await
     {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        Ok(true) => {}
+        Ok(false) => return err_json(StatusCode::CONFLICT, "trip_id is already registered"),
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 
     ok_json(json!({
         "ok": true,
         "trip_id": trip_id,
+        "booking_token": booking_token,
         "mode": mode,
         "volcano_code": volcano_code,
         "epoch_start": payload.epoch_start,
@@ -1093,7 +1114,28 @@ pub struct DeviceActivateRequest {
     pub kind: Option<String>,
 }
 
-pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<DeviceActivateRequest>) -> ApiResponse {
+/// Activates a device. Who may do it (review #1):
+///
+/// - an operator with the admin token, for either kind (e.g. at the basecamp);
+/// - a hiker's own device with the trip's `booking_token`.
+///
+/// An `Authorization` header that is present but wrong is refused and never falls
+/// back to the booking-token path. A `krb_resident` device needs the operator.
+/// An existing `device_id` can only be re-activated with the same key (`409`
+/// otherwise).
+pub async fn activate_device(anchors: Inject<TrustAnchors>, request: Request) -> ApiResponse {
+    let operator = if request.header("authorization").is_some() {
+        if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
+            return response;
+        }
+        true
+    } else {
+        false
+    };
+    let payload: DeviceActivateRequest = match request.json() {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
     let Ok(device_id) = <[u8; 16]>::try_from(payload.device_id.as_slice()) else {
         return err_json(StatusCode::BAD_REQUEST, "device_id must be exactly 16 bytes");
     };
@@ -1127,8 +1169,36 @@ pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<
             }
             Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         }
+        if !operator {
+            let Some(token) = payload
+                .booking_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            else {
+                return err_json(
+                    StatusCode::UNAUTHORIZED,
+                    "booking_token or operator Authorization is required",
+                );
+            };
+            let stored = match trips::booking_token_hash(&trip_id).await {
+                Ok(stored) => stored,
+                Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            };
+            let presented = booking_token_sha256(token);
+            let matches = stored.is_some_and(|stored| bool::from(stored.as_bytes().ct_eq(presented.as_bytes())));
+            if !matches {
+                return err_json(StatusCode::FORBIDDEN, "invalid booking token for this trip");
+            }
+        }
         Some(trip_id)
     } else {
+        if !operator {
+            return err_json(
+                StatusCode::UNAUTHORIZED,
+                "krb_resident devices are activated by an operator (Authorization required)",
+            );
+        }
         if payload.trip_id.as_deref().is_some_and(|raw| !raw.is_empty()) {
             return err_json(
                 StatusCode::BAD_REQUEST,
@@ -1164,15 +1234,26 @@ pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<
     });
     let audit_target = format!("device:{}", encode_hex(&device_id));
 
+    let actor = if operator { "admin" } else { "booking" };
     let outcome = db::transaction(async |_tx| {
-        devices::upsert_device(&device_id, kind, &public_key, &cert, trip_id.as_ref()).await?;
+        if !devices::activate_device(&device_id, kind, &public_key, &cert, trip_id.as_ref()).await? {
+            // Nothing written: leave the transaction empty and report the conflict.
+            return Ok::<bool, laravel::Error>(false);
+        }
         transparency::append(&event, now).await?;
-        audits::insert_audit("admin", "device.activate", "SYSTEM", Some(&audit_target), audit_details).await?;
-        Ok::<(), laravel::Error>(())
+        audits::insert_audit(actor, "device.activate", "SYSTEM", Some(&audit_target), audit_details).await?;
+        Ok(true)
     })
     .await;
-    if let Err(error) = outcome {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    match outcome {
+        Ok(true) => {}
+        Ok(false) => {
+            return err_json(
+                StatusCode::CONFLICT,
+                "device_id is already registered with another key, kind or trip, or has been revoked",
+            );
+        }
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 
     ok_json(json!({

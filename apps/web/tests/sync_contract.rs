@@ -95,7 +95,11 @@ async fn register_trip(app: &Application) -> Value {
         "mode": "SIMULASI",
         "volcano_code": "MAR",
     });
-    let response = app.post("/api/v1/gfc/trips/register").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/trips/register")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     response.json()
 }
@@ -107,7 +111,11 @@ async fn activate_device(app: &Application, relay: &P256TestSigner) -> DeviceCer
         "p256_public_key": relay.public_key_bytes(),
         "kind": "hiker",
     });
-    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     serde_json::from_value(response.json()["cert"].clone()).expect("certificate returned")
 }

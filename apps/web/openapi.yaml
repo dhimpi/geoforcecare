@@ -18,6 +18,11 @@ paths:
         dapat menjadi node relay bundel 27 byte. Nilai `kind` lain ditolak `400`.
         Operator dashboard (BPBD & Basecamp) berbagi endpoint administratif yang
         sama; peran operator bukan bagian dari kontrak perangkat ini.
+
+        Autentikasi: operator (`Authorization: Bearer`) untuk kedua `kind`, atau
+        `booking_token` trip untuk hiker. Header yang salah tidak pernah jatuh ke
+        jalur `booking_token`. `device_id` yang ada hanya bisa diaktifkan ulang
+        dengan kunci, `kind`, dan trip yang sama (selain itu `409`).
       operationId: activateDevice
       requestBody:
         required: true
@@ -36,10 +41,16 @@ paths:
           description: >-
             `kind` tidak dikenal, `trip_id` hilang untuk hiker, atau `trip_id`
             diisi untuk krb_resident.
+        '401':
+          description: Tanpa kredensial, atau `krb_resident` tanpa operator.
         '403':
-          description: Trip ditemukan tetapi sudah dicabut.
+          description: Trip sudah dicabut, `booking_token` salah, atau token operator salah.
         '404':
           description: Trip tidak terdaftar.
+        '409':
+          description: >-
+            `device_id` sudah terdaftar dengan kunci, `kind`, atau trip lain, atau
+            sudah dicabut.
   /v1/gfc/sync:
     get:
       summary: Peringatan bertanda tangan, revokasi, zona, dan region untuk perangkat
