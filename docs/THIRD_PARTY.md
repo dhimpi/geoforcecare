@@ -66,6 +66,18 @@ daftar izin `deny.toml`, tanpa temuan (cargo-deny belum terpasang lokal; CI menj
 Catatan: metadata wheel `numba`, `ruptures` hanya menyebut "BSD License"; varian pasti dicek ulang di
 repositori sumbernya saat `just audit` Hari 4. Transitif lengkap ada di `ml/uv.lock`.
 
+## Web (npm) - `apps/web/resources/js`
+
+| Paket | Versi | Lisensi | Dipakai untuk |
+|---|---|---|---|
+| qrcode | 1.5.4 | MIT | QR Code aktivasi perangkat di `OperatorPanel` (payload tanpa token/kunci privat) |
+| @types/qrcode | 1.5.6 | MIT | dev, tipe TypeScript untuk `qrcode` |
+| @fontsource/inter | 5.3.2 | SIL OFL 1.1 | font Inter, dibundel dan disajikan aplikasi sendiri |
+| @fontsource/space-grotesk | 5.3.1 | SIL OFL 1.1 | font Space Grotesk, dibundel |
+| @fontsource/jetbrains-mono | 5.3.1 | SIL OFL 1.1 | font JetBrains Mono, dibundel |
+| @fontsource/instrument-sans | 5.3.1 | SIL OFL 1.1 | font Instrument Sans (bawaan kerangka Laravel Rust), dibundel |
+| @fontsource/instrument-serif | 5.3.1 | SIL OFL 1.1 | font Instrument Serif (bawaan kerangka Laravel Rust), dibundel |
+
 ## Model
 
 | Model | ID resmi | Lisensi | Status |
@@ -99,6 +111,7 @@ Lisensi dicek dari metadata crate (`cargo info`) dan API GitHub per 2026-12-09.
 | GitHub Actions: actions/checkout, actions/upload-artifact, dtolnay/rust-toolchain, astral-sh/setup-uv | MIT (CI saja) |
 | GitHub Action: taiki-e/install-action | Apache-2.0 (CI saja) |
 | GitHub Action: Swatinem/rust-cache | LGPL-3.0 (CI saja; tidak didistribusikan bersama karya) |
+| ZXing core + `com.journeyapps:zxing-android-embedded` 4.3.0 | Apache-2.0 (pemindai QR aktivasi di aplikasi Android) |
 | Pillow (hanya untuk `docs/brand/render_png.py` membuat ulang PNG/ICO merek) | MIT-CMU |
 | Aset merek GeoForceCare (`docs/brand/`, ikon web/Android) | karya proyek sendiri; wordmark memakai tumpukan fon `Plus Jakarta Sans`/`Inter`/sistem dan belum dikunci ke satu fon berlisensi |
 

@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import id.geoforcecare.R
+import id.geoforcecare.data.GfcRepository
+import id.geoforcecare.ui.screens.ActivationScreen
 import id.geoforcecare.ui.screens.AlertsScreen
 import id.geoforcecare.ui.screens.BundlesScreen
 import id.geoforcecare.ui.screens.SettingsScreen
@@ -44,12 +46,26 @@ private enum class Tab(val labelRes: Int, val icon: ImageVector) {
 
 @Composable
 fun GfcRoot() {
+    val repository = remember { GfcRepository.get() }
+    var activated by remember { mutableStateOf(repository.isActivated) }
     var tab by remember { mutableStateOf(Tab.Status) }
+
+    if (!activated) {
+        ActivationScreen(onActivated = {
+            activated = true
+            tab = Tab.Status
+        })
+        return
+    }
+
+    val tabs = remember(repository.isHiker) {
+        Tab.entries.filter { it != Tab.Trip || repository.isHiker }
+    }
 
     Scaffold(
         bottomBar = {
             NavigationBar {
-                Tab.entries.forEach { entry ->
+                tabs.forEach { entry ->
                     NavigationBarItem(
                         selected = tab == entry,
                         onClick = { tab = entry },

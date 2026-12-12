@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_name">GeoForceCare</string>
     <string name="mesh_notification_channel">Node mesh</string>
     <string name="mesh_notification_title">GeoForceCare aktif</string>
     <string name="mesh_notification_text">Beacon dan relay berjalan di latar belakang</string>
