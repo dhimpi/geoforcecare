@@ -907,7 +907,7 @@ pub async fn alert_fragments(request: Request) -> ApiResponse {
 #[laravel::input]
 #[derive(Debug)]
 pub struct DeviceActivateRequest {
-    pub trip_id: Vec<u8>,
+    pub trip_id: Option<Vec<u8>>,
     pub device_id: Vec<u8>,
     pub p256_public_key: Vec<u8>,
     pub booking_token: Option<String>,
@@ -915,20 +915,49 @@ pub struct DeviceActivateRequest {
 }
 
 pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<DeviceActivateRequest>) -> ApiResponse {
-    let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
-        return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
-    };
     let Ok(device_id) = <[u8; 16]>::try_from(payload.device_id.as_slice()) else {
         return err_json(StatusCode::BAD_REQUEST, "device_id must be exactly 16 bytes");
     };
 
-    match trips::load_trip(&trip_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            return err_json(StatusCode::NOT_FOUND, "trip is not registered or has been revoked");
-        }
-        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    let kind = payload
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or("hiker");
+    if kind != "hiker" && kind != "krb_resident" {
+        return err_json(StatusCode::BAD_REQUEST, "kind must be \"hiker\" or \"krb_resident\"");
     }
+
+    // `hiker` devices are bound to a live trip; `krb_resident` devices are not.
+    let trip_id: Option<[u8; 16]> = if kind == "hiker" {
+        let raw = payload.trip_id.as_deref().filter(|raw| !raw.is_empty());
+        let Some(raw) = raw else {
+            return err_json(StatusCode::BAD_REQUEST, "trip_id is required for hiker devices");
+        };
+        let Ok(trip_id) = <[u8; 16]>::try_from(raw) else {
+            return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
+        };
+        match trips::trip_revoked(&trip_id).await {
+            Ok(Some(false)) => {}
+            Ok(Some(true)) => {
+                return err_json(StatusCode::FORBIDDEN, "trip has been revoked");
+            }
+            Ok(None) => {
+                return err_json(StatusCode::NOT_FOUND, "trip is not registered");
+            }
+            Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        }
+        Some(trip_id)
+    } else {
+        if payload.trip_id.as_deref().is_some_and(|raw| !raw.is_empty()) {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "trip_id must be omitted for krb_resident devices",
+            );
+        }
+        None
+    };
 
     let now = now_secs();
     let region_id = anchors.region_cert.region_id.clone();
@@ -944,12 +973,6 @@ pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<
         Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
     };
     let public_key = cert.device_p256_public_key.clone();
-    let kind = payload
-        .kind
-        .as_deref()
-        .map(str::trim)
-        .filter(|kind| !kind.is_empty())
-        .unwrap_or("relay");
 
     let event = TransparencyEvent::DeviceRegistered {
         device_id,
@@ -963,7 +986,7 @@ pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<
     let audit_target = format!("device:{}", encode_hex(&device_id));
 
     let outcome = db::transaction(async |_tx| {
-        devices::upsert_device(&device_id, kind, &public_key, &cert, &trip_id).await?;
+        devices::upsert_device(&device_id, kind, &public_key, &cert, trip_id.as_ref()).await?;
         transparency::append(&event, now).await?;
         audits::insert_audit("admin", "device.activate", "SYSTEM", Some(&audit_target), audit_details).await?;
         Ok::<(), laravel::Error>(())
@@ -978,6 +1001,7 @@ pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<
         "device_id": device_id,
         "trip_id": trip_id,
         "region_id": region_id,
+        "kind": kind,
         "cert": cert,
     }))
 }

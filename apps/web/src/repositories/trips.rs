@@ -68,6 +68,27 @@ pub async fn load_trip(trip_id: &[u8; 16]) -> laravel::Result<Option<TripRow>> {
     .await
 }
 
+/// Reports whether a trip exists and has been revoked, so a caller can tell a
+/// missing trip (`None`) from a revoked one (`Some(true)`).
+pub async fn trip_revoked(trip_id: &[u8; 16]) -> laravel::Result<Option<bool>> {
+    let trip_bytes = trip_id.as_slice();
+    db::query!(
+        r#"
+        SELECT revoked
+        FROM trips
+        WHERE trip_id = {trip_bytes}
+        "#
+    )
+    .select_one_as::<TripRevoked>()
+    .await
+    .map(|row| row.map(|row| row.revoked))
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct TripRevoked {
+    pub revoked: bool,
+}
+
 /// Loads every non-revoked trip. Callers clamp the epoch range before filling a
 /// `TripIndex` so a long-running trip does not explode the precompute table.
 pub async fn load_trips() -> laravel::Result<Vec<TripRow>> {

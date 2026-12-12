@@ -17,17 +17,20 @@ pub struct DeviceRow {
 
 /// Stores the certificate issued by the server's region key. The client only
 /// proves possession of the matching P-256 key when it signs a bundle.
+///
+/// `trip_id` is `Some` for a `hiker` device (bound to one trip) and `None` for a
+/// `krb_resident` device, which is not tied to any trip.
 pub async fn upsert_device(
     device_id: &[u8; 16],
     kind: &str,
     public_key: &[u8],
     cert: &DeviceCert,
-    trip_id: &[u8; 16],
+    trip_id: Option<&[u8; 16]>,
 ) -> laravel::Result<()> {
     let cert_json = serde_json::to_value(cert).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let cert_json = db::Json(cert_json);
     let device_bytes = device_id.as_slice();
-    let trip_bytes = trip_id.as_slice();
+    let trip_bytes: Option<&[u8]> = trip_id.map(|trip| trip.as_slice());
     let region_id = cert.region_id.as_str();
     db::query!(
         r#"

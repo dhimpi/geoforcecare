@@ -8,6 +8,38 @@ info:
 servers:
   - url: /api
 paths:
+  /v1/gfc/devices/activate:
+    post:
+      summary: Aktivasi perangkat hiker atau masyarakat KRB dan terbitkan sertifikat wilayah
+      description: |
+        `kind="hiker"` (default bila tidak dikirim) terikat satu `trip_id` dan
+        memancarkan beacon 13 byte. `kind="krb_resident"` tidak terikat trip
+        (`trip_id` harus kosong), menerima payload EWS 77 byte lewat `/sync`, dan
+        dapat menjadi node relay bundel 27 byte. Nilai `kind` lain ditolak `400`.
+        Operator dashboard (BPBD & Basecamp) berbagi endpoint administratif yang
+        sama; peran operator bukan bagian dari kontrak perangkat ini.
+      operationId: activateDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceActivateRequest'
+      responses:
+        '200':
+          description: Sertifikat perangkat diterbitkan.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceActivateResponse'
+        '400':
+          description: >-
+            `kind` tidak dikenal, `trip_id` hilang untuk hiker, atau `trip_id`
+            diisi untuk krb_resident.
+        '403':
+          description: Trip ditemukan tetapi sudah dicabut.
+        '404':
+          description: Trip tidak terdaftar.
   /v1/gfc/sync:
     get:
       summary: Peringatan bertanda tangan, revokasi, zona, dan region untuk perangkat
@@ -80,6 +112,64 @@ paths:
                 $ref: '#/components/schemas/NotReady'
 components:
   schemas:
+    DeviceActivateRequest:
+      type: object
+      required: [device_id, p256_public_key]
+      properties:
+        device_id:
+          type: array
+          items:
+            type: integer
+            format: uint8
+          minItems: 16
+          maxItems: 16
+        p256_public_key:
+          type: array
+          items:
+            type: integer
+            format: uint8
+          minItems: 65
+          maxItems: 65
+          description: Titik P-256 tak terkompresi (65 byte).
+        kind:
+          type: string
+          enum: [hiker, krb_resident]
+          default: hiker
+        trip_id:
+          type: array
+          items:
+            type: integer
+            format: uint8
+          minItems: 16
+          maxItems: 16
+          description: Wajib untuk hiker, dilarang untuk krb_resident.
+    DeviceActivateResponse:
+      type: object
+      required: [ok, device_id, trip_id, region_id, kind, cert]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        device_id:
+          type: array
+          items:
+            type: integer
+            format: uint8
+        trip_id:
+          type: [array, 'null']
+          items:
+            type: integer
+            format: uint8
+          description: 16 byte untuk hiker; null untuk krb_resident.
+        region_id:
+          type: string
+        kind:
+          type: string
+          enum: [hiker, krb_resident]
+        cert:
+          type: object
+          additionalProperties: true
+          description: DeviceCert yang ditandatangani kunci wilayah.
     SignedAlert:
       type: object
       required:

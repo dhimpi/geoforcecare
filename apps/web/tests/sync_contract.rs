@@ -103,7 +103,7 @@ async fn activate_device(app: &Application, relay: &P256TestSigner) -> DeviceCer
         "trip_id": TRIP_ID.to_vec(),
         "device_id": DEVICE_ID.to_vec(),
         "p256_public_key": relay.public_key_bytes(),
-        "kind": "relay",
+        "kind": "hiker",
     });
     let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
     response.assert_status(200);

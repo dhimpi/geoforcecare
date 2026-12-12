@@ -4,6 +4,43 @@ Dokumen ini mengikat bentuk respons `/v1/gfc/sync` agar server GFC dan klien
 (Android, pemancar EWS) dapat diverifikasi terhadap kontrak yang sama. Bukti
 otomatis: `apps/web/tests/sync_contract.rs`. Skema mesin: `apps/web/openapi.yaml`.
 
+## Peran perangkat & operator
+
+Kontrak backend memisahkan **peran seluler** (klien) dari **peran operator
+dashboard**. Backend tidak membedakan operator BPBD dan Basecamp Pendakian:
+keduanya memakai token admin yang sama (`GFC_ADMIN_TOKEN`) untuk endpoint
+administratif (`alerts/issue`, `revocations/publish`). Pemisahan BPBD vs
+Basecamp adalah tanggung jawab lapisan sesi/RBAC dashboard, bukan perbedaan
+kontrak HTTP.
+
+### Peran seluler (`POST /devices/activate`)
+
+| `kind` | Terikat trip? | Perilaku |
+|---|---|---|
+| `hiker` (default bila `kind` tidak dikirim) | Ya, `trip_id` wajib | Memancarkan beacon 13 byte dan dapat menjadi relay bundel 27 byte. `trip_id` hilang → `400`; trip tidak terdaftar → `404`; trip dicabut → `403`. |
+| `krb_resident` | Tidak (`trip_id` harus kosong) | Menerima payload EWS ringkas 77 byte lewat `/sync` dan menjadi **node relay** bundel 27 byte milik pendaki. Tidak memancarkan beacon trip. `trip_id` terisi → `400`. |
+
+Nilai `kind` di luar `hiker`/`krb_resident` → `400`. Perangkat hasil aktivasi
+(kedua peran) dapat memanggil `GET /v1/gfc/sync` dengan tanda tangan P-256 dan
+mengunggah bundel ke `POST /v1/gfc/bundles`; sertifikat wilayah yang diterbitkan
+server yang menjadi acuan `relay_cert_json`.
+
+## POST /api/v1/gfc/devices/activate
+
+```jsonc
+{
+  "device_id": [/* 16 byte */],
+  "p256_public_key": [/* 65 byte, titik P-256 tak terkompresi */],
+  "kind": "hiker",                // "hiker" (default) | "krb_resident"
+  "trip_id": [/* 16 byte */]       // wajib untuk hiker, dilarang untuk krb_resident
+}
+```
+
+Respons `200`: `{ "ok": true, "device_id": [...], "trip_id": [...] | null,
+"region_id": "tn-semeru", "kind": "hiker" | "krb_resident", "cert": {DeviceCert} }`.
+Untuk `krb_resident`, `trip_id` bernilai `null` dan kolom `devices.trip_id` di
+database juga `NULL` (dijaga `CHECK` di migrasi `..._allow_krb_resident_devices_without_trip`).
+
 ## Autentikasi
 
 Perangkat harus sudah aktivasi (lihat `POST /v1/gfc/devices/activate`) dan

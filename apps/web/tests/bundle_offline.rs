@@ -97,7 +97,7 @@ async fn activate_device(app: &Application, device_id: [u8; 16], relay: &P256Tes
         "trip_id": TRIP_ID.to_vec(),
         "device_id": device_id.to_vec(),
         "p256_public_key": relay.public_key_bytes(),
-        "kind": "relay",
+        "kind": "hiker",
     });
     let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
     response.assert_status(200);

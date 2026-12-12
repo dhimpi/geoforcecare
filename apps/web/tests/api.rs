@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 const TRIP_ID: [u8; 16] = [0xCC; 16];
 const DEVICE_ID: [u8; 16] = [0xD1; 16];
+const KRB_DEVICE_ID: [u8; 16] = [0xE2; 16];
 const K_DEV: [u8; 16] = [0x77; 16];
 const ADMIN_TOKEN: &str = "test-admin-token";
 
@@ -98,12 +99,42 @@ async fn activate_device(
         "trip_id": trip_id.to_vec(),
         "device_id": device_id.to_vec(),
         "p256_public_key": relay_p256.public_key_bytes(),
-        "kind": "relay",
+        "kind": "hiker",
     });
     let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
     response.assert_status(200);
     let value = response.json();
     serde_json::from_value(value["cert"].clone()).expect("certificate is returned")
+}
+
+/// Activates a `krb_resident` device (no trip) and returns the issued
+/// certificate plus the raw response body.
+async fn activate_krb_resident(
+    app: &Application,
+    device_id: [u8; 16],
+    relay_p256: &P256TestSigner,
+) -> (DeviceCert, Value) {
+    let body = json!({
+        "device_id": device_id.to_vec(),
+        "p256_public_key": relay_p256.public_key_bytes(),
+        "kind": "krb_resident",
+    });
+    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    response.assert_status(200);
+    let value = response.json();
+    let cert = serde_json::from_value(value["cert"].clone()).expect("certificate is returned");
+    (cert, value)
+}
+
+/// Signs a `/sync` request with the device's P-256 key and returns the headers.
+fn sync_headers(device_id: &[u8; 16], relay: &P256TestSigner) -> (String, String, String) {
+    let timestamp = now_secs();
+    let mut message = Vec::new();
+    message.extend_from_slice(b"GFC/v1/sync");
+    message.extend_from_slice(device_id);
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    let signature = relay.sign(&message).expect("sign sync request");
+    (hex(device_id), timestamp.to_string(), hex(&signature))
 }
 
 /// Builds a single 27-byte observation record for the relay's current time.
@@ -554,4 +585,118 @@ async fn sync_requires_valid_device_signature_and_serves_fragments(app: Applicat
     assert_eq!(synced["revocation"]["device_status"], json!("ok"), "{synced}");
     assert!(synced["hazard_zones"].is_array(), "{synced}");
     assert!(synced["regions"].is_array(), "{synced}");
+}
+
+#[laravel::test]
+async fn activation_enforces_device_role_and_trip_rules(app: Application) {
+    register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    let key = relay.public_key_bytes();
+
+    // Only "hiker" and "krb_resident" are accepted kinds.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "trip_id": TRIP_ID.to_vec(),
+            "device_id": DEVICE_ID.to_vec(),
+            "p256_public_key": key.clone(),
+            "kind": "admin",
+        }))
+        .await
+        .assert_status(400);
+
+    // hiker (the default) is trip-bound: an absent trip_id is a 400.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "device_id": DEVICE_ID.to_vec(),
+            "p256_public_key": key.clone(),
+        }))
+        .await
+        .assert_status(400);
+
+    // An explicit hiker with an unknown trip is a 404.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "trip_id": vec![0xABu8; 16],
+            "device_id": DEVICE_ID.to_vec(),
+            "p256_public_key": key.clone(),
+            "kind": "hiker",
+        }))
+        .await
+        .assert_status(404);
+
+    // A krb_resident device must not carry a trip_id.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "trip_id": TRIP_ID.to_vec(),
+            "device_id": KRB_DEVICE_ID.to_vec(),
+            "p256_public_key": key.clone(),
+            "kind": "krb_resident",
+        }))
+        .await
+        .assert_status(400);
+
+    // A hiker with a live trip still activates.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "trip_id": TRIP_ID.to_vec(),
+            "device_id": DEVICE_ID.to_vec(),
+            "p256_public_key": key,
+            "kind": "hiker",
+        }))
+        .await
+        .assert_status(200);
+}
+
+#[laravel::test]
+async fn krb_resident_activates_without_trip_and_syncs_ews(app: Application) {
+    let relay = P256TestSigner::generate().expect("p256 key");
+    let (certs, body) = activate_krb_resident(&app, KRB_DEVICE_ID, &relay).await;
+    assert_eq!(body["ok"], json!(true), "{body}");
+    assert_eq!(body["kind"], json!("krb_resident"), "{body}");
+    assert!(body["trip_id"].is_null(), "no trip for a resident: {body}");
+
+    // The stored row really has a NULL trip_id.
+    let device_bytes = KRB_DEVICE_ID.as_slice();
+    let null_trip = db::query!("SELECT (trip_id IS NULL) AS null_trip FROM devices WHERE id = {device_bytes}")
+        .scalar::<bool>()
+        .await
+        .expect("device query")
+        .expect("device row");
+    assert!(null_trip, "krb_resident trip_id should be NULL");
+
+    // A resident device pulls active alerts with their 7 compact-EWS fragments.
+    issue_alert(&app, "alert-krb-sync", "SIMULASI").await;
+    let (device_id, timestamp, signature) = sync_headers(&KRB_DEVICE_ID, &relay);
+    let synced = app
+        .get("/api/v1/gfc/sync")
+        .header("x-gfc-device-id", device_id)
+        .header("x-gfc-timestamp", timestamp)
+        .header("x-gfc-signature", signature)
+        .await
+        .json();
+    assert_eq!(synced["ok"], json!(true), "{synced}");
+    assert_eq!(synced["mode"], json!("SIMULASI"), "{synced}");
+    let alert = synced["active_alerts"]
+        .as_array()
+        .and_then(|alerts| alerts.iter().find(|alert| alert["alert_id"] == json!("alert-krb-sync")))
+        .expect("krb_resident receives the active alert");
+    assert_eq!(alert["alert_id"], json!("alert-krb-sync"), "{synced}");
+    let fragments = synced["ews_fragments"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["alert_id"] == json!("alert-krb-sync")))
+        .and_then(|item| item["fragments"].as_array())
+        .expect("ews fragments present for the resident");
+    assert_eq!(fragments.len(), 7, "{synced}");
+
+    // A krb_resident device may relay a signed hiker bundle and get a receipt.
+    register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
+    let raw = build_record(TRIP_ID, now_secs());
+    let receipt = ingest_bundle(&app, &certs, &relay, 1, &raw).await;
+    assert_eq!(receipt["ok"], json!(true), "{receipt}");
+    assert_eq!(receipt["accepted_count"], json!(1), "{receipt}");
+    assert_eq!(
+        receipt["receipt"]["merkle_root"].as_array().map(Vec::len),
+        Some(32),
+        "resident relay receives a 32-byte Merkle root: {receipt}"
+    );
 }
