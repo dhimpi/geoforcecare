@@ -174,6 +174,19 @@ gRPC, layanan ML Python, dan backend `apps/web`, lalu menyinkronkan ke atas `dhi
 | `apps/web` | Tambah `config/ml.rs` (`MlGateway`), `ml_battery.rs` (`gfc-rpc` + fallback aturan linier deterministik), `load_trip_battery_history` terisolasi per mode, endpoint `/v1/gfc/ml/health` & `/v1/gfc/battery/forecast`, serta test di `tests/api.rs` | [ISI] |
 | Dokumen | `docs/THIRD_PARTY.md`, `ml/README.md`, `docs/ARCHITECTURE.md`, `docs/contracts/api.md`, `apps/web/.env.example` | [ISI] |
 
+### 2026-12-12 — review PR #1 dan label "Tanggal berlaku" (ADR-0004)
+
+Instruksi tim: meninjau PR #1 (`dhimpi/trust-ledger-web`) dengan fokus keamanan, kepatuhan aturan lomba,
+dan `/live/status`, lalu mencatat keputusan label tanggal level di ADR-0004.
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| Review PR #1 (di GitHub, bukan file repo) | 15 temuan dengan tautan ke baris kode, dikirim dari akun Rafiqalha atas persetujuannya sebagai review "Request changes", ditambah komentar keputusan label tanggal | [ISI] |
+| `docs/adr/0004-pemakaian-magma.md` | §3.1: tanggal dari `status-date` berlabel "Tanggal berlaku" dan tampil tanpa tafsiran tambahan | [ISI] |
+
+Permintaan ke MAGMA: tidak ada. Temuan parser zona diuji dengan menjalankan `gfc-exposure` dari commit PR
+(`c8b57fe`) terhadap teks VAR MAGMA 10 Des dari cache lokal (`data/cache/`, tidak di-commit).
+
 ## Aturan tim untuk penggunaan berikutnya
 
 1. Catat setiap sesi baru di "Log penggunaan" (tanggal, bagian, ringkasan).
