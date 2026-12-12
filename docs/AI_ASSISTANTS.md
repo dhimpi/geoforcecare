@@ -116,6 +116,7 @@ Instruksi tim: memeriksa semua branch, mencocokkannya, lalu menyambungkan poller
 | `crates/gfc-magma/src/overview.rs` | Satu baris per gunung untuk halaman Live (level `status-date`, rekomendasi VAR, kode/koordinat `volcano/list`, `needs_verification`) | [ISI] |
 | `apps/web` | `src/config/magma.rs` (section `Magma` + singleton `MagmaHub`, LIVE hanya dengan `GFC_MAGMA_LIVE=true`), hook `booted` di `src/app.rs`, `src/http/handlers/live_status.rs` + rute `GET /api/v1/gfc/live/status`, `GFC_MAGMA_LIVE=false` di `src/testing.rs`, `tests/live_status.rs`, `.env.example`, `Cargo.toml` (+ `gfc-magma`, fitur `time` tokio) | [ISI] |
 | Dokumen | `COMPLIANCE.md` (A1, B2, E1), `ARCHITECTURE.md`, `SECURITY.md` §5.1 butir 7, `README.md`; nama/deskripsi tanggal `status-date` dikoreksi menjadi "tanggal berlaku" (tanggal laporan terakhir, bukan awal level) | [ISI] |
+| `justfile` | `test-web` menjalankan `migrate --force` sebelum `cargo test`: CI PR #1 (`d9e7d4b`) gagal karena test API butuh skema yang belum dimigrasi | [ISI] |
 
 Permintaan ke MAGMA: `apps/web` dijalankan sekali dalam mode LIVE selama ±20 detik dengan token tersimpan
 (tanpa login): 4 permintaan `/api/v2` + 1 feed CAP; `GET /api/v1/gfc/live/status` menjawab 200, mode LIVE,
