@@ -107,6 +107,7 @@ Lisensi dicek dari metadata crate (`cargo info`) dan API GitHub per 2026-12-09.
 | GitHub Actions: actions/checkout, actions/upload-artifact, dtolnay/rust-toolchain, astral-sh/setup-uv | MIT (CI saja) |
 | GitHub Action: taiki-e/install-action | Apache-2.0 (CI saja) |
 | GitHub Action: Swatinem/rust-cache | LGPL-3.0 (CI saja; tidak didistribusikan bersama karya) |
+| ZXing core + `com.journeyapps:zxing-android-embedded` 4.3.0 | Apache-2.0 (pemindai QR aktivasi di aplikasi Android) |
 | Pillow (hanya untuk `docs/brand/render_png.py` membuat ulang PNG/ICO merek) | MIT-CMU |
 | Aset merek GeoForceCare (`docs/brand/`, ikon web/Android) | karya proyek sendiri; wordmark memakai tumpukan fon `Plus Jakarta Sans`/`Inter`/sistem dan belum dikunci ke satu fon berlisensi |
 

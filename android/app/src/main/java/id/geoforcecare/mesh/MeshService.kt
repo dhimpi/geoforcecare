@@ -44,7 +44,11 @@ class MeshService : Service() {
     override fun onCreate() {
         super.onCreate()
         advertiser = BleAdvertiser(this)
-        scanner = BleScanner(this) { address, packet -> onBeacon(address, packet) }
+        scanner = BleScanner(
+            this,
+            onBeacon = { address, packet -> onBeacon(address, packet) },
+            onEwsFragment = { address, payload -> onEwsFragment(address, payload) },
+        )
         gatt = GattBundleServer(this) { payload ->
             scope.launch { GfcApp.repository.storeIncomingBundle(payload) }
         }
@@ -89,13 +93,22 @@ class MeshService : Service() {
 
     private suspend fun runDutyCycle() {
         while (scope.isActive) {
+            val repository = GfcApp.repository
             val mode = manualMode ?: DutyMode.TREK
             MeshController.setMode(mode)
 
-            val packet = GfcApp.repository.beaconPacket()
+            if (repository.isRevoked) {
+                MeshController.setEncoderReady(false, "Sertifikat perangkat dicabut; pemancar dan relay dimatikan")
+                advertiser.stop()
+                scanner.stop()
+                delay(REVOKED_PAUSE_MS)
+                continue
+            }
+
+            val packet = repository.beaconPacket()
             MeshController.setEncoderReady(
-                packet != null,
-                if (packet == null) GfcApp.repository.encoderReason() else null,
+                packet != null || !repository.isHiker,
+                if (packet == null && repository.isHiker) repository.encoderReason() else null,
             )
 
             cycleLock.withLock {
@@ -104,7 +117,19 @@ class MeshService : Service() {
                 }
                 scanner.start()
                 val radioWindow = maxOf(mode.advertiseWindowMs, mode.scanWindowMs)
-                delay(radioWindow)
+                val ewsFragments = if (!repository.isHiker) repository.ewsBroadcastFragments() else emptyList()
+                if (packet == null && ewsFragments.isNotEmpty()) {
+                    // KRB has no trip beacon; it offers the verified EWS payload
+                    // one 11-byte fragment at a time (index byte + fragment).
+                    for (fragment in ewsFragments) {
+                        advertiser.startRaw(fragment) { MeshController.onAdvertised() }
+                        delay(EWS_FRAGMENT_WINDOW_MS)
+                        advertiser.stop()
+                        if (!scope.isActive) break
+                    }
+                } else {
+                    delay(radioWindow)
+                }
                 advertiser.stop()
                 scanner.stop()
             }
@@ -119,10 +144,15 @@ class MeshService : Service() {
     }
 
     private fun onBeacon(address: String, packet: ByteArray) {
+        if (!GfcApp.repository.isHiker) return
         MeshController.onPeer()
         // The beacon itself is an observation; the server verifies the MAC. The
         // node stores it as a bundle so it survives loss of signal.
         scope.launch { GfcApp.repository.recordBeaconObservation(address, packet) }
+    }
+
+    private fun onEwsFragment(address: String, payload: ByteArray) {
+        scope.launch { GfcApp.repository.onEwsFragment(address, payload) }
     }
 
     override fun onDestroy() {
@@ -139,6 +169,8 @@ class MeshService : Service() {
         const val ACTION_STOP = "id.geoforcecare.action.STOP"
         const val ACTION_SET_MODE = "id.geoforcecare.action.SET_MODE"
         const val EXTRA_MODE = "mode"
+        private const val EWS_FRAGMENT_WINDOW_MS = 1_200L
+        private const val REVOKED_PAUSE_MS = 30_000L
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, MeshService::class.java))

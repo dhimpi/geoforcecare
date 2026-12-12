@@ -11,21 +11,29 @@ import java.net.URL
 /**
  * Thin client for the backend contract in `docs/contracts/api.md`.
  *
- * - `POST /api/v1/gfc/devices/activate` (booking token, no admin header)
+ * - `POST /api/v1/gfc/devices/activate` (QR payload; hiker may use booking_token)
  * - `GET  /api/v1/gfc/sync` (device signature, ±300 s skew)
  * - `POST /api/v1/gfc/bundles` (relay certificate + signed 27-byte records)
  *
  * Every call runs off the main thread (WorkManager or a repository coroutine).
  */
-class GfcApi(private val baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
-    data class Activation(val certJson: String, val regionId: String, val deviceIdHex: String)
+class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
+    var baseUrl: String = baseUrl
+
+    data class Activation(val certJson: String, val regionId: String, val kind: String)
+
+    data class FragmentBundle(val alertId: String, val fragmentsHex: List<String>)
 
     data class SyncResult(
         val serverTime: Long,
         val mode: String,
         val rootPublicKey: ByteArray?,
+        val regionCertJson: String?,
         val signerPublicKey: ByteArray?,
         val signedAlertsJson: List<String>,
+        val fragments: List<FragmentBundle>,
+        val hazardZonesJson: String?,
+        val revocationListJson: String?,
         val deviceStatus: String,
         val revocationSeq: Long?,
     )
@@ -33,19 +41,32 @@ class GfcApi(private val baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
     data class UploadResult(val accepted: Int?, val merkleRootHex: String?)
 
     fun activate(
-        bookingToken: String,
-        tripId: ByteArray,
+        apiBaseUrl: String,
+        kind: String,
+        tripId: ByteArray?,
         deviceId: ByteArray,
         publicKey: ByteArray,
+        bookingToken: String?,
+        operatorToken: String?,
     ): Result<Activation> {
+        baseUrl = apiBaseUrl.trimEnd('/')
         val body = JSONObject().apply {
-            put("trip_id", tripId.toJsonArray())
             put("device_id", deviceId.toJsonArray())
             put("p256_public_key", publicKey.toJsonArray())
-            put("booking_token", bookingToken)
-            put("kind", "hiker")
+            put("kind", kind)
+            if (tripId != null) {
+                put("trip_id", tripId.toJsonArray())
+            } else {
+                put("trip_id", JSONObject.NULL)
+            }
+            if (!bookingToken.isNullOrBlank()) put("booking_token", bookingToken)
         }
-        val response = request("POST", "/api/v1/gfc/devices/activate", body.toString(), emptyMap())
+        val headers = if (!operatorToken.isNullOrBlank()) {
+            mapOf("Authorization" to "Bearer ${operatorToken.trim()}")
+        } else {
+            emptyMap()
+        }
+        val response = request("POST", "/api/v1/gfc/devices/activate", body.toString(), headers)
             ?: return Result.failure(IllegalStateException("Server aktivasi tidak dapat dihubungi"))
         return runCatching {
             val cert = response.optJSONObject("cert")
@@ -53,7 +74,7 @@ class GfcApi(private val baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
             Activation(
                 certJson = cert.toString(),
                 regionId = response.optString("region_id"),
-                deviceIdHex = Hex.encode(deviceId),
+                kind = response.optString("kind", kind),
             )
         }
     }
@@ -68,7 +89,10 @@ class GfcApi(private val baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
             ?: return Result.failure(IllegalStateException("Server sinkronisasi tidak dapat dihubungi"))
         return runCatching {
             val regions = response.optJSONArray("regions")
-            val rootHex = regions?.optJSONObject(0)?.optString("root_public_key_hex").orEmpty()
+            val region = regions?.optJSONObject(0)
+            val rootHex = region?.optString("root_public_key_hex").orEmpty()
+            val regionCert = region?.optJSONObject("region_cert")
+
             val alerts = response.optJSONArray("active_alerts") ?: JSONArray()
             val alertJson = buildList {
                 for (index in 0 until alerts.length()) {
@@ -79,13 +103,32 @@ class GfcApi(private val baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
                     if (raw.isNotBlank()) add(raw)
                 }
             }
+
+            val fragments = buildList {
+                val rows = response.optJSONArray("ews_fragments") ?: JSONArray()
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    val alertId = row.optString("alert_id")
+                    val hexes = row.optJSONArray("fragments") ?: continue
+                    val list = buildList {
+                        for (item in 0 until hexes.length()) add(hexes.optString(item))
+                    }
+                    if (alertId.isNotBlank() && list.isNotEmpty()) add(FragmentBundle(alertId, list))
+                }
+            }
+
             val revocation = response.optJSONObject("revocation")
+            val revocationList = revocation?.optJSONObject("list")
             SyncResult(
                 serverTime = response.optLong("server_time"),
                 mode = response.optString("mode", "SIMULASI"),
                 rootPublicKey = Hex.decode(rootHex),
+                regionCertJson = regionCert?.toString(),
                 signerPublicKey = Hex.decode(response.optString("signer_public_key_hex")),
                 signedAlertsJson = alertJson,
+                fragments = fragments,
+                hazardZonesJson = response.optJSONArray("hazard_zones")?.toString(),
+                revocationListJson = revocationList?.toString(),
                 deviceStatus = revocation?.optString("device_status") ?: "unknown",
                 revocationSeq = revocation?.takeIf { it.has("seq_no") && !it.isNull("seq_no") }?.optLong("seq_no"),
             )

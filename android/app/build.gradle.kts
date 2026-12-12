@@ -13,14 +13,35 @@ android {
         applicationId = "id.geoforcecare"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.2.0"
 
         // Development backend reached through `adb reverse tcp:8001 tcp:8001`
         // (works for both the emulator and a USB device). Production uses HTTPS.
         buildConfigField("String", "GFC_API_BASE_URL", "\"http://127.0.0.1:8001\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "kind"
+
+    productFlavors {
+        // Two separate APKs: hiker beacons, KRB receives and relays. The kind is
+        // compiled into the build so a QR for the other variant is rejected.
+        create("hiker") {
+            dimension = "kind"
+            applicationIdSuffix = ".hiker"
+            versionNameSuffix = "-hiker"
+            resValue("string", "app_name", "GeoForceCare Pendaki")
+            buildConfigField("String", "GFC_KIND", "\"hiker\"")
+        }
+        create("krb") {
+            dimension = "kind"
+            applicationIdSuffix = ".krb"
+            versionNameSuffix = "-krb"
+            resValue("string", "app_name", "GeoForceCare KRB")
+            buildConfigField("String", "GFC_KIND", "\"krb_resident\"")
+        }
     }
 
     buildTypes {
@@ -82,6 +103,9 @@ dependencies {
 
     // UniFFI's Kotlin bindings call into the native library through JNA.
     implementation("net.java.dev.jna:jna:5.14.0@aar")
+
+    // Offline QR scanning for the activation payload (Apache-2.0, ZXing core).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

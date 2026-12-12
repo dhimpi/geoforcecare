@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import id.geoforcecare.GfcApp
 import id.geoforcecare.ffi.ObservationRecordFfi
+import id.geoforcecare.ffi.bundleSigningPayload
 import id.geoforcecare.ffi.encodeObservation
 import kotlin.math.roundToLong
 
@@ -30,19 +31,26 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         val records = java.io.ByteArrayOutputStream()
+        val uploadable = mutableListOf<String>()
         for (bundle in pending) {
-            if (bundle.payload.size != BEACON_LEN) continue
-            val record = encodeObservation(
-                ObservationRecordFfi(
-                    beacon = bundle.payload,
-                    rxTime = (bundle.createdAt / 1000).toUInt(),
-                    rxLatE7 = (fix.first * 10_000_000).roundToLong().toInt(),
-                    rxLonE7 = (fix.second * 10_000_000).roundToLong().toInt(),
-                    rssi = 0,
-                    flags = 0u,
-                ),
-            )
+            val record = when (bundle.payload.size) {
+                BEACON_LEN -> encodeObservation(
+                    ObservationRecordFfi(
+                        beacon = bundle.payload,
+                        rxTime = (bundle.createdAt / 1000).toUInt(),
+                        rxLatE7 = (fix.first * 10_000_000).roundToLong().toInt(),
+                        rxLonE7 = (fix.second * 10_000_000).roundToLong().toInt(),
+                        rssi = 0,
+                        flags = 0u,
+                    ),
+                )
+                // A KRB node stores 27-byte records it received from a hiker over
+                // GATT; those are already in wire format.
+                RECORD_LEN -> bundle.payload
+                else -> continue
+            }
             records.write(record)
+            uploadable.add(bundle.id)
         }
 
         val raw = records.toByteArray()
@@ -50,7 +58,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         val deviceId = repository.identity.deviceId()
         val batchSeq = nextBatchSeq()
-        val digest = DeviceSigner.bundleDigest(deviceId, batchSeq, raw)
+        val digest = bundleSigningPayload(deviceId, batchSeq.toULong(), raw)
         val signature = DeviceSigner.sign(repository.deviceKeys, digest) ?: run {
             Log.w(TAG, "Tanda tangan perangkat tidak tersedia")
             return Result.retry()
@@ -59,7 +67,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val result = repository.apiUpload(cert, batchSeq, raw, signature)
         return result.fold(
             onSuccess = { receipt ->
-                repository.bundles.markUploaded(pending.map { it.id }, receipt)
+                repository.bundles.markUploaded(uploadable, receipt)
                 repository.refreshBundles()
                 Result.success()
             },
@@ -81,5 +89,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val TAG = "GfcUpload"
         private const val MAX_BATCH = 50
         private const val BEACON_LEN = 13
+        private const val RECORD_LEN = 27
     }
 }
