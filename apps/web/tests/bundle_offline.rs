@@ -87,7 +87,11 @@ async fn register_trip(app: &Application, epoch_start: u64, epoch_end: u64) -> V
         "mode": "LIVE",
         "volcano_code": "MAR",
     });
-    let response = app.post("/api/v1/gfc/trips/register").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/trips/register")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     response.json()
 }
@@ -99,7 +103,11 @@ async fn activate_device(app: &Application, device_id: [u8; 16], relay: &P256Tes
         "p256_public_key": relay.public_key_bytes(),
         "kind": "hiker",
     });
-    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     serde_json::from_value(response.json()["cert"].clone()).expect("certificate returned")
 }
@@ -247,6 +255,13 @@ async fn bad_records_are_rejected_per_record(app: Application) {
         .collect();
     assert_eq!(reasons, vec!["bad_mac", "out_of_window"], "{body}");
     assert_eq!(count("presence_observations").await, 3);
+    assert_eq!(count("rejected_observations").await, 2);
+
+    // A relay re-uploads until it holds a receipt: the same bundle again must not
+    // count its rejections twice on the Audit page.
+    let (status, again) = post_bundle(&app, &cert_a, &relay_a, 1, &raw).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(count("rejected_observations").await, 2);
 }
 
 #[laravel::test]

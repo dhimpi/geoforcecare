@@ -32,9 +32,28 @@ server yang menjadi acuan `relay_cert_json`.
   "device_id": [/* 16 byte */],
   "p256_public_key": [/* 65 byte, titik P-256 tak terkompresi */],
   "kind": "hiker",                // "hiker" (default) | "krb_resident"
-  "trip_id": [/* 16 byte */]       // wajib untuk hiker, dilarang untuk krb_resident
+  "trip_id": [/* 16 byte */],      // wajib untuk hiker, dilarang untuk krb_resident
+  "booking_token": "…"             // hiker tanpa operator: token dari trips/register
 }
 ```
+
+Siapa yang boleh mengaktifkan:
+
+- **Operator** (`Authorization: Bearer <GFC_ADMIN_TOKEN>`) untuk kedua `kind`,
+  mis. di basecamp. Header yang ada tetapi salah → `401`/`403`, dan **tidak
+  pernah** jatuh ke jalur `booking_token`.
+- **Perangkat pendaki sendiri** dengan `booking_token` trip-nya. Tanpa
+  kredensial → `401`; token salah → `403`.
+- `krb_resident` hanya lewat operator (`401` tanpa `Authorization`).
+
+`device_id` yang sudah ada hanya bisa diaktifkan ulang dengan kunci P-256,
+`kind`, dan `trip_id` yang sama, dan belum dicabut; selain itu `409` tanpa
+mengubah apa pun.
+
+`POST /api/v1/gfc/trips/register` wajib token operator (`401`/`403`), menolak
+`trip_id` yang sudah terdaftar (`409`, trip lama tidak ditimpa dan status
+cabutnya tidak direset), dan mengembalikan `booking_token` **sekali**; server
+hanya menyimpan SHA-256-nya.
 
 Respons `200`: `{ "ok": true, "device_id": [...], "trip_id": [...] | null,
 "region_id": "tn-semeru", "kind": "hiker" | "krb_resident", "cert": {DeviceCert} }`.
@@ -139,6 +158,70 @@ ini baru boleh berisi versi bilangan bulat.
   `revoked_trip_ids` pada daftar revokasi terbaru) — bukan dari parameter bebas.
   Perangkat tercabut tetap menerima `200` agar mengetahui status kepercayaannya.
 
+## Data resmi pada `booking/check`, `headcount`, dan `alerts/issue`
+
+Mode LIVE hanya memakai data MAGMA apa adanya (CLAUDE.md §2.2, §10.2):
+
+| Endpoint | LIVE | SIMULASI |
+|---|---|---|
+| `POST /v1/gfc/booking/check`, `POST /v1/gfc/headcount` | `volcano_code` wajib (`400` bila kosong). Level, rekomendasi (VAR), dan titik puncak diambil dari poller MAGMA byte-for-byte; kode tak dikenal → `404`; belum ada data atau poller berjalan SIMULASI → `503`; data MAGMA tanpa rekomendasi/koordinat → `422`. `recommendation_text` dari klien ditolak (`400`). | Teks dari klien atau contoh bawaan pada kawah demo, berlabel `SIMULATION_SOURCE` + `watermark: "SIMULASI"`. |
+| `POST /v1/gfc/alerts/issue` | `level_text`, `recommendation_text`, `source`, `gfc_fetched_at` diisi server dari MAGMA; `gfc_signed_at` = jam server. Bila klien mengirim teks yang berbeda satu byte pun dari MAGMA → `422`. | `level_text` + `recommendation_text` wajib; `source` selalu `SIMULATION_SOURCE` (nama sumber resmi → `400`); `gfc_fetched_at`/`gfc_signed_at` boleh dikirim untuk replay. |
+
+`headcount` menghitung dari `presence_current` mode yang diminta saja, tanpa
+pendaki sintetis. Respons `booking/check` dan `headcount` memuat `attribution`:
+untuk LIVE berisi `volcano_code`, `level_text`, `level_date` (Tanggal berlaku,
+apa adanya), `recommendation_kind`, `recommendation_published`,
+`recommendation_notice_number`, `source`, `disclaimer`, `fetched_at`, `stale`,
+`stale_label`.
+
+Keterbatasan yang diketahui: `magma_published_at` pada `alerts/issue` LIVE
+masih diisi admin (u64), karena tanggal MAGMA hanya tersedia sebagai teks dan
+tidak ditafsirkan ulang menjadi timestamp.
+
+## Revokasi, penerbitan ulang alert, dan tabel append-only
+
+- `POST /api/v1/gfc/revocations/publish` menerbitkan daftar **kumulatif**: ID di
+  request digabung dengan semua ID dari daftar terakhir, karena ingest dan `/sync`
+  hanya membaca daftar terbaru. Revokasi tidak pernah dibatalkan oleh daftar yang
+  lebih baru. Penerbit diserialisasi dengan kunci tabel. `seq_no` eksplisit yang
+  lebih kecil dari nomor berikutnya dijawab `409`. Trip dan perangkat yang dicabut
+  juga ditandai di `trips.revoked` dan `devices.revoked_at`, sehingga trip itu
+  tidak bisa mengaktifkan perangkat baru (`403`).
+- `POST /api/v1/gfc/alerts/issue` dengan `alert_id` yang sudah ada dijawab `409`
+  tanpa menulis apa pun: tidak ada entri `AlertSigned` baru, dan `/sync` tetap
+  menyajikan alert yang tersimpan. Alert baru harus memakai `alert_id` baru.
+- `presence_observations`, `transparency_log`, `rejected_observations`,
+  `custody_receipts`, `revocation_lists`, dan `audit_log` menolak `UPDATE` dan
+  `DELETE` lewat trigger (migrasi `2026_12_13_000001`). `REVOKE ... FROM PUBLIC`
+  saja tidak cukup karena aplikasi terhubung sebagai pemilik tabel. Pemilik
+  tabel tetap bisa melepas trigger; role terpisah untuk migrasi dan aplikasi
+  adalah langkah produksi yang belum dibuat.
+- Penolakan rekaman unik per `(bundle_digest, record_index)`: unggahan ulang
+  bundel yang sama tidak menambah penghitung di halaman Audit.
+- Log transparansi: setiap append mengunci tabel sampai transaksi selesai, dan
+  `UNIQUE (prev_hash)` menolak cabang, sehingga dua penulis bersamaan tidak bisa
+  membuat rantai bercabang.
+
+## Rate limit dan batas body
+
+Semua route di `apps/web/src/routes/api.rs` di-throttle per IP klien. Setiap
+kelompok punya bucket sendiri agar kuota satu kelompok tidak menghabiskan yang
+lain:
+
+| Kelompok | Route | Batas | Batas body |
+|---|---|---|---|
+| status | `/version`, `/v1/gfc/status` | 60/menit | — |
+| publik inti | `booking/check`, `headcount`, `bundles`, `sync` | 120/menit (kuota bersama) | 64 KB; bundel 256 KB |
+| registrasi | `trips/register` | 60/menit | 16 KB |
+| alat publik | `ews/reassemble`, `alerts/verify` | 60/menit | 16 KB / 64 KB |
+| baca alert | `alerts/active`, `alerts/{id}/fragments` | 120/menit | — |
+| aktivasi | `devices/activate` | 30/menit | 16 KB |
+| live | `live/status` | 120/menit | — |
+| audit | `audit/log` | 30/menit | — |
+| admin | `alerts/issue`, `revocations/publish` | 30/menit | 64 KB |
+
+Melewati batas → `429`; body terlalu besar → `413`.
+
 ## `GET /api/v1/gfc/live/status`
 
 Status MAGMA **apa adanya** untuk halaman Live, dibaca dari `MagmaHub` (cache
@@ -149,8 +232,13 @@ worker MAGMA, ADR-0004). Publik, tanpa autentikasi.
 - `200` memuat `ok`, `mode` (`LIVE`|`SIMULASI`), `source`
   ("MAGMA Indonesia, PVMBG"), `disclaimer` ("Bukan kanal peringatan resmi
   PVMBG"), `fetched_at`, `stale`, `stale_label` ("mungkin tidak terkini" bila
-  basi), `recommendations` (waktu ambil + tanda basi VAR), dan `volcanoes`
-  (level/rekomendasi verbatim per gunung).
+  basi), `labels.level_date` ("Tanggal berlaku"), `recommendations` (waktu ambil
+  + tanda basi VAR), dan `volcanoes` (level/rekomendasi verbatim per gunung).
+- `level_date` ditampilkan apa adanya dengan label "Tanggal berlaku" — istilah
+  MAGMA sendiri (judul endpoint resmi "Tingkat Aktivitas Gunung Api dan Tanggal
+  Berlaku") — tanpa tafsiran tambahan seperti "berlaku sejak" atau "tanggal
+  laporan terakhir" (KTK §8.3). Rekomendasi tampil terpisah dengan `kind`,
+  tanggal publikasi, dan nomor laporannya sendiri (ADR-0004 §3.2).
 - Bukti otomatis: `apps/web/tests/live_status.rs`.
 - Skema mesin: `apps/web/openapi.yaml` (`/v1/gfc/live/status`).
 

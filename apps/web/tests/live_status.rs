@@ -62,6 +62,7 @@ async fn live_status_serves_magma_data_as_is(app: Application) {
     assert_eq!(first["code"], json!("AAA"), "{body}");
     assert_eq!(first["level_text"], json!("Level II (Waspada)"), "{body}");
     assert_eq!(first["level_date"], json!("2026-02-01"), "{body}");
+    assert_eq!(body["labels"]["level_date"], json!("Tanggal berlaku"), "{body}");
     assert_eq!(first["recommendation"]["kind"], json!("VAR"), "{body}");
     assert_eq!(
         first["recommendation"]["text"],

@@ -80,8 +80,14 @@ Halo Rafiq (@Rafiqalha), sebelum PR #1 (`dhimpi/trust-ledger-web` → `master`) 
 1. **Review + approval formal** di PR #1 — GitHub masih mencatat `reviewDecision` kosong.
 2. **Konfirmasi keputusan final teks level verbatim per-gunung** di
    `GET /api/v1/gfc/live/status`. Saat ini endpoint memakai `status-date` dari MAGMA dan
-   menampilkannya sebagai "tanggal berlaku" (tanggal laporan terakhir, bukan tanggal awal level).
-   Apakah definisi ini dipertahankan untuk demo, atau perlu label/penanganan lain?
+   menampilkannya sebagai "Tanggal berlaku".
+   **Diputuskan (Rafiq, komentar PR #1, 12 Des 2026):** pertahankan label "Tanggal berlaku" —
+   istilah dari MAGMA sendiri (dokumentasi resmi menamai `GET /api/v2/volcano/list/status-date`
+   "Tingkat Aktivitas Gunung Api dan Tanggal Berlaku"). Tanggal tampil apa adanya, mis.
+   "Tanggal berlaku: 2026-12-09", tanpa tafsiran tambahan seperti "berlaku sejak" atau
+   "tanggal laporan terakhir" (KTK §8.3). Rekomendasi tampil terpisah dengan jenis, tanggal
+   publikasi, dan nomor laporannya sendiri (ADR-0004 §3.2). `/live/status` kini menyertakan
+   `labels.level_date = "Tanggal berlaku"` agar klien tidak mengarang label sendiri.
 
 Tidak ada perubahan perilaku `gfc-magma` di luar integrasi `/live/status`; perubahan terbaru ada di
 `apps/web` (kontrak `/sync`, ingest offline, fail-fast startup, isolasi test). CI PR #1 hijau pada

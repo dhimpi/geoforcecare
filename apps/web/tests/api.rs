@@ -10,6 +10,8 @@
 //! it back on completion. Tests therefore need no manual cleanup and may run in
 //! parallel.
 
+mod support;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_ledger::ingest::compute_bundle_digest;
@@ -67,6 +69,12 @@ async fn count(table: &str) -> i64 {
                 .scalar::<i64>()
                 .await
         }
+        "transparency_log" => {
+            db::query!("SELECT COUNT(*) AS n FROM transparency_log")
+                .scalar::<i64>()
+                .await
+        }
+        "audit_log" => db::query!("SELECT COUNT(*) AS n FROM audit_log").scalar::<i64>().await,
         other => panic!("unknown table {other}"),
     };
     row.expect("count query").unwrap_or(0)
@@ -83,7 +91,11 @@ async fn register_trip(app: &Application, trip_id: [u8; 16], mode: Option<&str>)
         "mode": mode,
         "volcano_code": "MAR",
     });
-    let response = app.post("/api/v1/gfc/trips/register").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/trips/register")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     response.json()
 }
@@ -101,7 +113,11 @@ async fn activate_device(
         "p256_public_key": relay_p256.public_key_bytes(),
         "kind": "hiker",
     });
-    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     let value = response.json();
     serde_json::from_value(value["cert"].clone()).expect("certificate is returned")
@@ -119,7 +135,11 @@ async fn activate_krb_resident(
         "p256_public_key": relay_p256.public_key_bytes(),
         "kind": "krb_resident",
     });
-    let response = app.post("/api/v1/gfc/devices/activate").json(&body).await;
+    let response = app
+        .post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await;
     response.assert_status(200);
     let value = response.json();
     let cert = serde_json::from_value(value["cert"].clone()).expect("certificate is returned");
@@ -177,22 +197,30 @@ async fn ingest_bundle(
     response.json()
 }
 
+/// LIVE alerts carry no official text: the server takes it from MAGMA. SIMULASI
+/// alerts bring their own synthetic text.
 fn alert_body(alert_id: &str, mode: &str) -> Value {
-    json!({
+    let mut body = json!({
         "alert_id": alert_id,
         "mode": mode,
         "volcano_code": "MAR",
-        "level_text": "Level II (Waspada)",
-        "recommendation_text": "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.",
         "magma_published_at": now_secs(),
-        "gfc_fetched_at": now_secs(),
-        "gfc_signed_at": now_secs(),
         "ttl_secs": 3600,
         "zone_ref": "zone-active-primary",
-    })
+    });
+    if mode != "LIVE" {
+        body["level_text"] = json!("Level II (Waspada)");
+        body["recommendation_text"] = json!("Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.");
+    }
+    body
 }
 
+/// Issues an alert as admin. LIVE swaps in a LIVE-mode fixture poller first, since
+/// LIVE alerts can only be signed from MAGMA data.
 async fn issue_alert(app: &Application, alert_id: &str, mode: &str) -> Value {
+    if mode == "LIVE" {
+        app.swap(support::live_hub().await);
+    }
     let response = app
         .post("/api/v1/gfc/alerts/issue")
         .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
@@ -211,9 +239,10 @@ async fn the_api_reports_laravels_version(app: Application) {
 }
 
 /// The public headcount route is throttled at 120 requests/minute per client
-/// (guest → IP, `0.0.0.0` in tests). Because each app owns its own memory cache,
-/// this count is isolated from every other test: the 121st request is the first
-/// to get `429`.
+/// (guest → IP, `0.0.0.0` in tests). Each app owns its own memory cache, so this
+/// count is isolated from every other test. The limiter refills continuously
+/// (2 per second), so a few extra requests may pass while the loop runs; what
+/// matters is that the first 120 pass and a `429` follows soon after.
 #[laravel::test]
 async fn public_route_returns_429_after_the_rate_limit(app: Application) {
     for _ in 0..120 {
@@ -223,10 +252,38 @@ async fn public_route_returns_429_after_the_rate_limit(app: Application) {
             .assert_status(200);
     }
 
-    app.post("/api/v1/gfc/headcount")
-        .json(json!({ "waypoints": [] }))
+    let mut limited = false;
+    for _ in 0..20 {
+        let response = app.post("/api/v1/gfc/headcount").json(json!({ "waypoints": [] })).await;
+        if response.status() == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "the limiter must answer 429 shortly after 120 requests");
+}
+
+#[laravel::test]
+async fn every_route_is_throttled_and_small_bodies_are_capped(app: Application) {
+    // The audit log reads the whole chain per call, so it has the tightest limit.
+    for _ in 0..30 {
+        app.get("/api/v1/gfc/audit/log").await.assert_status(200);
+    }
+    let mut limited = false;
+    for _ in 0..10 {
+        if app.get("/api/v1/gfc/audit/log").await.status() == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "audit/log must answer 429 shortly after 30 requests");
+
+    // Activation bodies are a few hundred bytes; 32 KB is refused before parsing.
+    let oversized = json!({ "device_id": vec![0u8; 16], "padding": "x".repeat(32 * 1024) });
+    app.post("/api/v1/gfc/devices/activate")
+        .json(&oversized)
         .await
-        .assert_status(429);
+        .assert_status(413);
 }
 
 // Each scenario is its own `#[laravel::test]`, so `refresh_database` gives it an
@@ -322,10 +379,114 @@ async fn issued_alerts_persist_and_serve_ews_fragments(app: Application) {
     assert_eq!(header.mode, gfc_trust::alert::AlertMode::Live);
     assert_eq!(&header.volcano_code, b"MAR");
 
-    // Re-issuing the same alert_id keeps exactly the original 7 fragments.
-    issue_alert(&app, "alert-live-1", "LIVE").await;
+    // Re-issuing the same alert_id is refused (409) and writes nothing: no second
+    // AlertSigned entry, and the stored fragments stay byte-for-byte the same.
+    let log_entries = count("transparency_log").await;
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(alert_body("alert-live-1", "LIVE"))
+        .await
+        .assert_status(409);
+    assert_eq!(count("transparency_log").await, log_entries);
+    assert_eq!(count("signed_alerts").await, 1);
     let again = app.get("/api/v1/gfc/alerts/alert-live-1/fragments").await.json();
     assert_eq!(again["count"], json!(7), "{again}");
+    assert_eq!(again["ews_alert_ref"], json!(alert_ref_hex), "{again}");
+}
+
+#[laravel::test]
+async fn revocation_lists_are_cumulative_and_mark_rows_revoked(app: Application) {
+    register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
+    let other_trip = [0xCD; 16];
+    register_trip(&app, other_trip, Some("SIMULASI")).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;
+
+    let publish = async |body: Value| {
+        app.post("/api/v1/gfc/revocations/publish")
+            .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+            .json(&body)
+            .await
+    };
+
+    // List #1 revokes the device, list #2 names only the other trip.
+    let first = publish(json!({"revoked_device_ids": [hex(&DEVICE_ID)], "revoked_trip_ids": []})).await;
+    first.assert_status(200);
+    let second = publish(json!({"revoked_device_ids": [], "revoked_trip_ids": [hex(&other_trip)]})).await;
+    second.assert_status(200);
+    let second = second.json();
+    assert_eq!(second["revocation"]["seq_no"], json!(2), "{second}");
+    let devices = second["revocation"]["revoked_device_ids"]
+        .as_array()
+        .expect("device ids");
+    assert_eq!(
+        devices.len(),
+        1,
+        "the device revoked by list #1 stays revoked: {second}"
+    );
+    let trips = second["revocation"]["revoked_trip_ids"].as_array().expect("trip ids");
+    assert_eq!(trips.len(), 1, "{second}");
+
+    // The rows activation reads are marked too, so the revoked trip cannot get
+    // a new device and the revoked device cannot be re-activated.
+    let revoked_trips = db::query!("SELECT COUNT(*) FROM trips WHERE revoked = TRUE")
+        .scalar::<i64>()
+        .await
+        .expect("count")
+        .unwrap_or(0);
+    assert_eq!(revoked_trips, 1);
+    let revoked_devices = db::query!("SELECT COUNT(*) FROM devices WHERE revoked_at IS NOT NULL")
+        .scalar::<i64>()
+        .await
+        .expect("count")
+        .unwrap_or(0);
+    assert_eq!(revoked_devices, 1);
+    let fresh = P256TestSigner::generate().expect("p256 key");
+    let body = json!({
+        "device_id": vec![0xD9u8; 16],
+        "p256_public_key": fresh.public_key_bytes(),
+        "trip_id": other_trip,
+    });
+    app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await
+        .assert_status(403);
+
+    // A stale explicit seq_no is a conflict, not a server error.
+    publish(json!({"seq_no": 1, "revoked_device_ids": [], "revoked_trip_ids": []}))
+        .await
+        .assert_status(409);
+}
+
+#[laravel::test]
+async fn ledger_and_audit_tables_refuse_update_and_delete(app: Application) {
+    issue_alert(&app, "alert-append-only", "SIMULASI").await;
+    assert!(count("transparency_log").await >= 1);
+    assert!(count("audit_log").await >= 1);
+
+    for statement in [
+        db::query!("UPDATE transparency_log SET created_at = NOW()")
+            .update()
+            .await,
+        db::query!("DELETE FROM transparency_log").delete().await,
+        db::query!("UPDATE audit_log SET actor = 'someone else'").update().await,
+        db::query!("DELETE FROM audit_log").delete().await,
+    ] {
+        let error = statement.expect_err("append-only tables refuse UPDATE and DELETE");
+        assert!(error.to_string().contains("append-only"), "{error}");
+    }
+
+    // A second entry claiming the same predecessor would fork the chain.
+    let fork = db::query!(
+        r#"
+        INSERT INTO transparency_log (prev_hash, entry, entry_hash)
+        SELECT prev_hash, entry, entry_hash FROM transparency_log ORDER BY seq LIMIT 1
+        "#
+    )
+    .insert()
+    .await;
+    assert!(fork.is_err(), "UNIQUE (prev_hash) refuses a forked entry");
 }
 
 #[laravel::test]
@@ -466,23 +627,54 @@ async fn admin_routes_require_token_and_keep_audit_chain(app: Application) {
     );
 }
 
+/// Puts one `presence_current` row for a registered trip at `(lat, lon)`.
+async fn place_hiker(trip_id: [u8; 16], mode: &str, lat: f64, lon: f64) {
+    let trip = trip_id.to_vec();
+    let now = i64::try_from(now_secs()).expect("time fits i64");
+    db::query!(
+        r#"
+        INSERT INTO presence_current (trip_id, mode, last_seen, last_geom, flags)
+        VALUES ({trip}, {mode}, {now}, ST_SetSRID(ST_MakePoint({lon}, {lat}), 4326), 0)
+        "#
+    )
+    .insert()
+    .await
+    .expect("insert presence");
+}
+
+/// Headcount counts the ledger projection of the requested mode only, with no
+/// synthetic hikers, and defaults to SIMULASI.
 #[laravel::test]
-async fn headcount_isolates_modes_and_defaults_to_simulasi(app: Application) {
+async fn headcount_counts_ledger_presence_per_mode_and_defaults_to_simulasi(app: Application) {
+    app.swap(support::live_hub().await);
+    // Just south of the MAR summit, inside 3 km: one LIVE hiker, two SIMULASI ones.
+    register_trip(&app, [0x51; 16], Some("LIVE")).await;
+    register_trip(&app, [0x52; 16], Some("SIMULASI")).await;
+    register_trip(&app, [0x53; 16], Some("SIMULASI")).await;
+    place_hiker([0x51; 16], "LIVE", -0.3840, 100.4736).await;
+    place_hiker([0x52; 16], "SIMULASI", -0.3840, 100.4736).await;
+    place_hiker([0x53; 16], "SIMULASI", -0.3841, 100.4737).await;
+
     let simulasi = app
         .post("/api/v1/gfc/headcount")
         .json(json!({ "mode": "SIMULASI", "waypoints": [] }))
         .await
         .json();
     assert_eq!(simulasi["mode"], json!("SIMULASI"), "{simulasi}");
-    assert_eq!(simulasi["total_inside"], json!(1), "{simulasi}");
+    assert_eq!(simulasi["total_inside"], json!(2), "{simulasi}");
 
     let live = app
         .post("/api/v1/gfc/headcount")
-        .json(json!({ "mode": "LIVE", "waypoints": [] }))
+        .json(json!({ "mode": "LIVE", "volcano_code": "MAR", "waypoints": [] }))
         .await
         .json();
     assert_eq!(live["mode"], json!("LIVE"), "{live}");
     assert_eq!(live["total_inside"], json!(1), "{live}");
+    assert_eq!(
+        live["recommendation_text"],
+        json!(support::MAR_RECOMMENDATION),
+        "{live}"
+    );
 
     let default_headcount = app
         .post("/api/v1/gfc/headcount")
@@ -490,6 +682,178 @@ async fn headcount_isolates_modes_and_defaults_to_simulasi(app: Application) {
         .await
         .json();
     assert_eq!(default_headcount["mode"], json!("SIMULASI"), "{default_headcount}");
+}
+
+/// LIVE booking checks use MAGMA's recommendation and summit for the requested
+/// code, verbatim, and never a client text or the demo crater (review #2, #4).
+#[laravel::test]
+async fn live_booking_check_uses_magma_data_for_the_requested_volcano(app: Application) {
+    // Without LIVE data (tests run a SIMULASI poller) LIVE is unavailable, not invented.
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": "MAR", "waypoints": [] }))
+        .await
+        .assert_status(503);
+
+    app.swap(support::live_hub().await);
+    let (summit_lat, summit_lon) = support::LIVE_SUMMIT;
+    let through_summit = json!([
+        { "lat": summit_lat - 0.05, "lon": summit_lon },
+        { "lat": summit_lat + 0.05, "lon": summit_lon },
+    ]);
+
+    let blocked = app
+        .post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": support::LIVE_CODE, "waypoints": through_summit }))
+        .await;
+    blocked.assert_status(200);
+    let blocked: Value = blocked.json();
+    assert_eq!(blocked["blocked_by_active_zone"], json!(true), "{blocked}");
+    assert_eq!(
+        blocked["recommendation_text"],
+        json!(support::LIVE_RECOMMENDATION),
+        "{blocked}"
+    );
+    assert_eq!(
+        blocked["attribution"]["source"],
+        json!("MAGMA Indonesia, PVMBG"),
+        "{blocked}"
+    );
+    assert_eq!(
+        blocked["attribution"]["level_text"],
+        json!(support::LIVE_LEVEL_TEXT),
+        "{blocked}"
+    );
+    assert_eq!(blocked["attribution"]["level_date"], json!("2026-12-09"), "{blocked}");
+    assert_eq!(blocked["attribution"]["recommendation_kind"], json!("VAR"), "{blocked}");
+    assert_eq!(
+        blocked["attribution"]["disclaimer"],
+        json!("Bukan kanal peringatan resmi PVMBG"),
+        "{blocked}"
+    );
+
+    // The same route checked against MAR (far away) is not blocked: the centre
+    // follows the code instead of a hard-coded crater.
+    let elsewhere = app
+        .post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": "MAR", "waypoints": through_summit }))
+        .await
+        .json();
+    assert_eq!(elsewhere["blocked_by_active_zone"], json!(false), "{elsewhere}");
+
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({
+            "mode": "LIVE",
+            "volcano_code": support::LIVE_CODE,
+            "recommendation_text": "radius 1 km dari kawah",
+            "waypoints": [],
+        }))
+        .await
+        .assert_status(400);
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": "ZZZ", "waypoints": [] }))
+        .await
+        .assert_status(404);
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "waypoints": [] }))
+        .await
+        .assert_status(400);
+
+    // SIMULASI never speaks in MAGMA's name.
+    let simulasi = app
+        .post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "SIMULASI", "waypoints": through_summit }))
+        .await
+        .json();
+    assert_eq!(
+        simulasi["attribution"]["source"],
+        json!(gfc_magma::SIMULATION_SOURCE),
+        "{simulasi}"
+    );
+    assert_eq!(simulasi["attribution"]["watermark"], json!("SIMULASI"), "{simulasi}");
+}
+
+/// SIMULASI booking checks still evaluate the route against the demo zone, and
+/// bad input is a `400` (moved here from handler unit tests, which cannot hold
+/// the poller).
+#[laravel::test]
+async fn simulasi_booking_check_evaluates_routes_and_rejects_bad_input(app: Application) {
+    let check = |body: Value| {
+        let app = &app;
+        async move { app.post("/api/v1/gfc/booking/check").json(body).await }
+    };
+
+    let inside: Value = check(json!({
+        "mode": "SIMULASI",
+        "waypoints": [{ "lat": -0.4100, "lon": 100.4736 }, { "lat": -0.3810, "lon": 100.4736 }],
+    }))
+    .await
+    .json();
+    assert_eq!(inside["blocked_by_active_zone"], json!(true), "{inside}");
+
+    let outside: Value = check(json!({
+        "waypoints": [{ "lat": -0.5000, "lon": 100.4736 }, { "lat": -0.5200, "lon": 100.4900 }],
+    }))
+    .await
+    .json();
+    assert_eq!(
+        outside["mode"],
+        json!("SIMULASI"),
+        "blank mode never means LIVE: {outside}"
+    );
+    assert_eq!(outside["blocked_by_active_zone"], json!(false), "{outside}");
+
+    check(json!({ "mode": "SIMLASI_TYPO", "waypoints": [] }))
+        .await
+        .assert_status(400);
+    check(json!({ "mode": "SIMULASI", "waypoints": [{ "lat": 120.0, "lon": 100.4736 }] }))
+        .await
+        .assert_status(400);
+}
+
+/// LIVE alerts are signed only over MAGMA's own text; SIMULASI alerts may not
+/// borrow MAGMA's name (review #2).
+#[laravel::test]
+async fn live_alerts_sign_magma_text_verbatim_and_refuse_edits(app: Application) {
+    let issued = issue_alert(&app, "alert-live-verbatim", "LIVE").await;
+    assert_eq!(
+        issued["signed_alert"]["recommendation_text"],
+        json!(support::MAR_RECOMMENDATION),
+        "{issued}"
+    );
+    assert_eq!(
+        issued["signed_alert"]["level_text"],
+        json!(support::LIVE_LEVEL_TEXT),
+        "{issued}"
+    );
+    assert_eq!(
+        issued["signed_alert"]["source"],
+        json!("MAGMA Indonesia, PVMBG"),
+        "{issued}"
+    );
+
+    let mut edited = alert_body("alert-live-edited", "LIVE");
+    edited["recommendation_text"] = json!("Masyarakat tidak diperbolehkan memasuki wilayah radius 5 km.");
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(edited)
+        .await
+        .assert_status(422);
+
+    let mut same = alert_body("alert-live-same", "LIVE");
+    same["recommendation_text"] = json!(support::MAR_RECOMMENDATION);
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(same)
+        .await
+        .assert_status(200);
+
+    let mut borrowed = alert_body("alert-sim-borrowed", "SIMULASI");
+    borrowed["source"] = json!("MAGMA Indonesia, PVMBG");
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(borrowed)
+        .await
+        .assert_status(400);
 }
 
 #[laravel::test]
@@ -587,6 +951,108 @@ async fn sync_requires_valid_device_signature_and_serves_fragments(app: Applicat
     assert!(synced["regions"].is_array(), "{synced}");
 }
 
+/// Registration and activation need an operator or the trip's booking token, and
+/// never overwrite an existing trip or another device's key (review #1).
+#[laravel::test]
+async fn registration_and_activation_require_authorization_and_never_overwrite(app: Application) {
+    let registered = register_trip(&app, TRIP_ID, Some("LIVE")).await;
+    let booking_token = registered["booking_token"]
+        .as_str()
+        .expect("booking token returned once")
+        .to_owned();
+    assert!(booking_token.len() >= 40, "{registered}");
+
+    let epoch = epoch_of(now_secs());
+    let takeover = json!({
+        "trip_id": TRIP_ID.to_vec(),
+        "device_key": vec![0x99u8; 16],
+        "epoch_start": epoch,
+        "epoch_end": epoch + 1,
+        "mode": "SIMULASI",
+        "volcano_code": "MAR",
+    });
+    app.post("/api/v1/gfc/trips/register")
+        .json(&takeover)
+        .await
+        .assert_status(401);
+    app.post("/api/v1/gfc/trips/register")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&takeover)
+        .await
+        .assert_status(409);
+    let trip = TRIP_ID.to_vec();
+    let mode: Option<String> = db::query!("SELECT mode FROM trips WHERE trip_id = {trip}")
+        .scalar::<String>()
+        .await
+        .expect("mode query");
+    assert_eq!(mode.as_deref(), Some("LIVE"), "an existing trip is never overwritten");
+
+    let owner = P256TestSigner::generate().expect("p256 key");
+    let attacker = P256TestSigner::generate().expect("p256 key");
+    let hiker = |key: Vec<u8>, token: Option<&str>| {
+        json!({
+            "trip_id": TRIP_ID.to_vec(),
+            "device_id": DEVICE_ID.to_vec(),
+            "p256_public_key": key,
+            "kind": "hiker",
+            "booking_token": token,
+        })
+    };
+
+    // No credential at all, a wrong booking token, or a wrong operator header
+    // (which never falls back to the valid booking token in the body).
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), None))
+        .await
+        .assert_status(401);
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), Some("not-the-token")))
+        .await
+        .assert_status(403);
+    app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", "Bearer wrong-token")
+        .json(hiker(owner.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(403);
+
+    // The hiker's own device activates with its booking token...
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(200);
+    // ...a second key cannot take the same device id, even with the token...
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(attacker.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(409);
+    // ...nor even as operator; the owner may re-activate with the same key.
+    app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(hiker(attacker.public_key_bytes(), None))
+        .await
+        .assert_status(409);
+    app.post("/api/v1/gfc/devices/activate")
+        .json(hiker(owner.public_key_bytes(), Some(&booking_token)))
+        .await
+        .assert_status(200);
+    let device = DEVICE_ID.to_vec();
+    let stored_key: Option<Vec<u8>> = db::query!("SELECT public_key FROM devices WHERE id = {device}")
+        .scalar::<Vec<u8>>()
+        .await
+        .expect("key query");
+    assert_eq!(stored_key, Some(owner.public_key_bytes()), "the owner's key is kept");
+
+    // KRB residents are enrolled by an operator only.
+    app.post("/api/v1/gfc/devices/activate")
+        .json(json!({
+            "device_id": KRB_DEVICE_ID.to_vec(),
+            "p256_public_key": attacker.public_key_bytes(),
+            "kind": "krb_resident",
+        }))
+        .await
+        .assert_status(401);
+}
+
 #[laravel::test]
 async fn activation_enforces_device_role_and_trip_rules(app: Application) {
     register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
@@ -595,6 +1061,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // Only "hiker" and "krb_resident" are accepted kinds.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": TRIP_ID.to_vec(),
             "device_id": DEVICE_ID.to_vec(),
@@ -606,6 +1073,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // hiker (the default) is trip-bound: an absent trip_id is a 400.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "device_id": DEVICE_ID.to_vec(),
             "p256_public_key": key.clone(),
@@ -615,6 +1083,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // An explicit hiker with an unknown trip is a 404.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": vec![0xABu8; 16],
             "device_id": DEVICE_ID.to_vec(),
@@ -626,6 +1095,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // A krb_resident device must not carry a trip_id.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": TRIP_ID.to_vec(),
             "device_id": KRB_DEVICE_ID.to_vec(),
@@ -637,6 +1107,7 @@ async fn activation_enforces_device_role_and_trip_rules(app: Application) {
 
     // A hiker with a live trip still activates.
     app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
         .json(json!({
             "trip_id": TRIP_ID.to_vec(),
             "device_id": DEVICE_ID.to_vec(),

@@ -11,9 +11,10 @@ pub struct AlertRow {
     pub signed_alert_json: SignedAlert,
 }
 
-/// Persists a signed alert. Re-issuing the same `alert_id` keeps the original
-/// signature so every client sees the same bytes.
-pub async fn insert_alert(signed: &SignedAlert) -> laravel::Result<()> {
+/// Persists a signed alert. Returns `false`, writing nothing, when `alert_id` is
+/// already taken: the stored alert keeps its signature so every client sees the
+/// same bytes, and the caller must not log or serve a new one under that id.
+pub async fn insert_alert(signed: &SignedAlert) -> laravel::Result<bool> {
     let value = serde_json::to_value(signed).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let signed_json = db::Json(value);
     let alert_id = signed.alert_id.as_str();
@@ -24,7 +25,7 @@ pub async fn insert_alert(signed: &SignedAlert) -> laravel::Result<()> {
     let recommendation_text = signed.recommendation_text.as_str();
     let zone_ref = signed.zone_ref.as_str();
     let signature = signed.signature.as_slice();
-    db::query!(
+    let inserted = db::query!(
         r#"
         INSERT INTO signed_alerts
             (alert_id, mode, source, volcano_code, level_text, recommendation_text,
@@ -40,7 +41,7 @@ pub async fn insert_alert(signed: &SignedAlert) -> laravel::Result<()> {
     )
     .insert()
     .await?;
-    Ok(())
+    Ok(inserted.rows_affected() == 1)
 }
 
 /// Persists the 7 compact-EWS BLE fragments (11 bytes each) for `alert_id` in the

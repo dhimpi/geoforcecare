@@ -8,7 +8,34 @@ use crate::routes;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
+/// The application without the boot-time MAGMA poller: for tests, `migrate`, and
+/// every other console command. The poller is still built on demand the first
+/// time a handler injects it.
 pub fn configure() -> ApplicationBuilder {
+    configure_with(false)
+}
+
+/// The application for this process's command line: the MAGMA poller starts at
+/// boot only when `run` will serve HTTP, so `migrate`, other commands, and
+/// scheduled tasks never start a second poller beside the server on the same
+/// App ID quota (review #12, ADR-0004 assumes one poller).
+pub fn configure_for_args(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> ApplicationBuilder {
+    configure_with(serves_http(arguments))
+}
+
+/// Whether `run` serves HTTP for these arguments (the program name excluded):
+/// no arguments at all, or `serve` first. Anything else counts as a console
+/// command, including option-only forms such as `--port 8080` that Laravel would
+/// also serve; there the poller merely starts on first use instead of at boot,
+/// which is the safe side.
+pub fn serves_http(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    match arguments.into_iter().next() {
+        None => true,
+        Some(first) => first == "serve",
+    }
+}
+
+fn configure_with(start_magma_poller: bool) -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
@@ -28,14 +55,18 @@ pub fn configure() -> ApplicationBuilder {
                     .append(example_middleware);
             });
         })
-        .booted(async |app| {
+        .booted(async move |app| {
             // Resolve trust anchors at boot so missing seeds, the admin token, or
             // the database URL stop the server instead of surfacing on the first
             // request. The error names the variable only and never its value.
             app.resolve::<crate::config::services::TrustAnchors>().await?;
 
-            // Polling starts at boot, not at the first request that asks for MAGMA data...
-            app.resolve::<MagmaHub>().await?;
+            // When serving HTTP, polling starts at boot rather than at the first
+            // request that asks for MAGMA data, so change detection runs from the
+            // start. Console commands skip it (see `configure_for_args`).
+            if start_magma_poller {
+                app.resolve::<MagmaHub>().await?;
+            }
 
             Ok(())
         })
@@ -43,4 +74,27 @@ pub fn configure() -> ApplicationBuilder {
 
 pub fn create() -> Application {
     configure().create()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::serves_http;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn only_the_server_starts_the_magma_poller_at_boot() {
+        assert!(serves_http(args(&[])));
+        assert!(serves_http(args(&["serve"])));
+        assert!(serves_http(args(&["serve", "--port", "8080"])));
+        assert!(!serves_http(args(&["migrate", "--force"])));
+        assert!(!serves_http(args(&["schedule:work"])));
+        assert!(!serves_http(args(&["gfc:operator:create"])));
+        assert!(!serves_http(args(&["--help"])));
+        assert!(!serves_http(args(&["--version"])));
+    }
 }

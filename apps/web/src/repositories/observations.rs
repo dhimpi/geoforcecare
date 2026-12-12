@@ -2,10 +2,11 @@
 //! rows, and custody receipts. Call inside `db::transaction` so a bundle lands
 //! atomically.
 
-use gfc_exposure::OperationalMode;
+use gfc_exposure::headcount::PresenceSnapshot;
+use gfc_exposure::{LatLon, OperationalMode};
 use gfc_ledger::ingest::{AcceptedObservation, RejectedObservation};
 use gfc_ledger::receipt::CustodyReceipt;
-use laravel::db;
+use laravel::db::{self, FromRow};
 
 use super::mode_str;
 
@@ -87,6 +88,7 @@ pub async fn persist_bundle(
                 (bundle_digest, record_index, observation_id, reason, mode)
             VALUES
                 ({digest}, {record_index}, {observation_id}, {reason}, {mode})
+            ON CONFLICT (bundle_digest, record_index) DO NOTHING
             "#
         )
         .insert()
@@ -114,4 +116,45 @@ pub async fn persist_bundle(
     .await?;
 
     Ok(inserted)
+}
+
+#[derive(Debug, FromRow)]
+struct PresenceRow {
+    trip_id: Vec<u8>,
+    lat: f64,
+    lon: f64,
+    flags: Option<i16>,
+}
+
+/// Current positions for one mode from `presence_current`, for headcount. A mode
+/// never reads the other mode's rows (CLAUDE.md §10.2).
+pub async fn current_snapshots(mode: OperationalMode) -> laravel::Result<Vec<PresenceSnapshot>> {
+    let mode_label = mode_str(mode);
+    let rows = db::query!(
+        r#"
+        SELECT trip_id, ST_Y(last_geom) AS lat, ST_X(last_geom) AS lon, flags
+        FROM presence_current
+        WHERE mode = {mode_label} AND last_geom IS NOT NULL
+        "#
+    )
+    .select_as::<PresenceRow>()
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let trip_id = <[u8; 16]>::try_from(row.trip_id.as_slice()).ok()?;
+            let position = LatLon::new(row.lat, row.lon).ok()?;
+            // Status bits as written by ingest: sos << 6, moving << 5, off_trail << 4.
+            let flags = row.flags.unwrap_or(0);
+            Some(PresenceSnapshot {
+                trip_id,
+                mode,
+                position,
+                sos: flags & (1 << 6) != 0,
+                moving: flags & (1 << 5) != 0,
+                off_trail: flags & (1 << 4) != 0,
+            })
+        })
+        .collect())
 }

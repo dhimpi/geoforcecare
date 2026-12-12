@@ -52,8 +52,9 @@ pub struct StatusGroup {
 pub struct StatusDateEntry {
     /// Name as MAGMA writes it (this endpoint carries no code).
     pub name: String,
-    /// MAGMA's date for the level ("tanggal berlaku"), verbatim. It follows the
-    /// latest report that set or confirmed the level, not the day the level began.
+    /// MAGMA's date for the level, verbatim. Shown as "Tanggal berlaku", MAGMA's own
+    /// term (the endpoint is "Tingkat Aktivitas Gunung Api dan Tanggal Berlaku"),
+    /// with no further interpretation (KTK §8.3).
     pub date: Option<String>,
 }
 
