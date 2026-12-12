@@ -134,6 +134,11 @@ components:
             format: uint8
           minItems: 16
           maxItems: 16
+        booking_token:
+          type: [string, 'null']
+          description: >-
+            Token booking dari `trips/register`, untuk perangkat hiker yang
+            mengaktifkan dirinya sendiri tanpa operator.
         p256_public_key:
           type: array
           items:
@@ -370,6 +375,15 @@ components:
           type: boolean
         stale_label:
           type: [string, 'null']
+        labels:
+          type: object
+          description: >-
+            Label tampilan resmi. `level_date` = "Tanggal berlaku" (istilah MAGMA);
+            tanggal ditampilkan apa adanya tanpa tafsiran tambahan.
+          properties:
+            level_date:
+              type: string
+              const: Tanggal berlaku
         recommendations:
           type: [object, 'null']
           additionalProperties: true

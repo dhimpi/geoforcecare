@@ -188,8 +188,13 @@ worker MAGMA, ADR-0004). Publik, tanpa autentikasi.
 - `200` memuat `ok`, `mode` (`LIVE`|`SIMULASI`), `source`
   ("MAGMA Indonesia, PVMBG"), `disclaimer` ("Bukan kanal peringatan resmi
   PVMBG"), `fetched_at`, `stale`, `stale_label` ("mungkin tidak terkini" bila
-  basi), `recommendations` (waktu ambil + tanda basi VAR), dan `volcanoes`
-  (level/rekomendasi verbatim per gunung).
+  basi), `labels.level_date` ("Tanggal berlaku"), `recommendations` (waktu ambil
+  + tanda basi VAR), dan `volcanoes` (level/rekomendasi verbatim per gunung).
+- `level_date` ditampilkan apa adanya dengan label "Tanggal berlaku" — istilah
+  MAGMA sendiri (judul endpoint resmi "Tingkat Aktivitas Gunung Api dan Tanggal
+  Berlaku") — tanpa tafsiran tambahan seperti "berlaku sejak" atau "tanggal
+  laporan terakhir" (KTK §8.3). Rekomendasi tampil terpisah dengan `kind`,
+  tanggal publikasi, dan nomor laporannya sendiri (ADR-0004 §3.2).
 - Bukti otomatis: `apps/web/tests/live_status.rs`.
 - Skema mesin: `apps/web/openapi.yaml` (`/v1/gfc/live/status`).
 

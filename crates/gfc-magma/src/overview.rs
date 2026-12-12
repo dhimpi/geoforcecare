@@ -20,8 +20,8 @@ pub struct VolcanoOverview {
     pub level: i64,
     /// Official level text, verbatim.
     pub level_text: String,
-    /// MAGMA's date for the level ("tanggal berlaku": the latest report that set or
-    /// confirmed it, not the day the level began), verbatim.
+    /// MAGMA's date for the level, verbatim, shown as "Tanggal berlaku" (MAGMA's own
+    /// term) with no further interpretation.
     pub level_date: Option<String>,
     /// Latest published recommendation, verbatim, with its type and date.
     pub recommendation: Option<Recommendation>,

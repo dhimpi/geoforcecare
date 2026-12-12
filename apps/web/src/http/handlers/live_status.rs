@@ -29,6 +29,9 @@ pub async fn index(hub: Inject<MagmaHub>) -> (StatusCode, Json<Value>) {
         "fetched_at": status.fetched_at_unix,
         "stale": status.stale,
         "stale_label": status.stale_label,
+        // MAGMA's own term for `level_date` (the endpoint is "Tingkat Aktivitas
+        // Gunung Api dan Tanggal Berlaku"); clients print it with the date as-is.
+        "labels": { "level_date": "Tanggal berlaku" },
         "recommendations": var.map(|v| json!({
             "fetched_at": v.fetched_at_unix,
             "stale": v.stale,
