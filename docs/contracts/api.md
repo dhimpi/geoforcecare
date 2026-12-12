@@ -202,6 +202,26 @@ tidak ditafsirkan ulang menjadi timestamp.
   `UNIQUE (prev_hash)` menolak cabang, sehingga dua penulis bersamaan tidak bisa
   membuat rantai bercabang.
 
+## Rate limit dan batas body
+
+Semua route di `apps/web/src/routes/api.rs` di-throttle per IP klien. Setiap
+kelompok punya bucket sendiri agar kuota satu kelompok tidak menghabiskan yang
+lain:
+
+| Kelompok | Route | Batas | Batas body |
+|---|---|---|---|
+| status | `/version`, `/v1/gfc/status` | 60/menit | — |
+| publik inti | `booking/check`, `headcount`, `bundles`, `sync` | 120/menit (kuota bersama) | 64 KB; bundel 256 KB |
+| registrasi | `trips/register` | 60/menit | 16 KB |
+| alat publik | `ews/reassemble`, `alerts/verify` | 60/menit | 16 KB / 64 KB |
+| baca alert | `alerts/active`, `alerts/{id}/fragments` | 120/menit | — |
+| aktivasi | `devices/activate` | 30/menit | 16 KB |
+| live | `live/status` | 120/menit | — |
+| audit | `audit/log` | 30/menit | — |
+| admin | `alerts/issue`, `revocations/publish` | 30/menit | 64 KB |
+
+Melewati batas → `429`; body terlalu besar → `413`.
+
 ## `GET /api/v1/gfc/live/status`
 
 Status MAGMA **apa adanya** untuk halaman Live, dibaca dari `MagmaHub` (cache

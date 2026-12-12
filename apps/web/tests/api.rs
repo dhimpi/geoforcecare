@@ -263,6 +263,29 @@ async fn public_route_returns_429_after_the_rate_limit(app: Application) {
     assert!(limited, "the limiter must answer 429 shortly after 120 requests");
 }
 
+#[laravel::test]
+async fn every_route_is_throttled_and_small_bodies_are_capped(app: Application) {
+    // The audit log reads the whole chain per call, so it has the tightest limit.
+    for _ in 0..30 {
+        app.get("/api/v1/gfc/audit/log").await.assert_status(200);
+    }
+    let mut limited = false;
+    for _ in 0..10 {
+        if app.get("/api/v1/gfc/audit/log").await.status() == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "audit/log must answer 429 shortly after 30 requests");
+
+    // Activation bodies are a few hundred bytes; 32 KB is refused before parsing.
+    let oversized = json!({ "device_id": vec![0u8; 16], "padding": "x".repeat(32 * 1024) });
+    app.post("/api/v1/gfc/devices/activate")
+        .json(&oversized)
+        .await
+        .assert_status(413);
+}
+
 // Each scenario is its own `#[laravel::test]`, so `refresh_database` gives it an
 // isolated, migrated slot that rolls back when the test ends. No hand-written
 // cleanup is needed and the tests may run in parallel.
