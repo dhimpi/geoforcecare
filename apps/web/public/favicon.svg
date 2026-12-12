@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="GeoForceCare">
+    <rect width="64" height="64" rx="14" fill="#14503c" />
+    <g fill="none" stroke="#6fe0b4" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M32 17 19 41" />
+        <path d="M32 17 45 41" />
+        <path d="M19 41h26" />
+        <path d="M19 41 13 47" />
+        <path d="M45 41 51 47" />
+    </g>
+    <circle cx="19" cy="41" r="3.4" fill="#6fe0b4" />
+    <circle cx="45" cy="41" r="3.4" fill="#6fe0b4" />
+    <circle cx="32" cy="17" r="5.6" fill="#f2a11d" />
+</svg>

@@ -25,7 +25,7 @@ object Notifications {
 
     fun meshNotification(context: Context, text: String): Notification =
         NotificationCompat.Builder(context, MESH_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_mesh)
             .setContentTitle(context.getString(R.string.mesh_notification_title))
             .setContentText(text)
             .setOngoing(true)
