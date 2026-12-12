@@ -219,7 +219,8 @@ lain:
 | live | `live/status` | 120/menit | — |
 | audit | `audit/log` | 30/menit | — |
 | admin | `alerts/issue`, `revocations/publish` | 30/menit | 64 KB |
-| ML | `ml/health`, `battery/forecast` | 60/menit (kuota bersama) | 64 KB (riwayat ≤ 512 titik) |
+| ML | `ml/health` | 60/menit | — |
+| prakiraan baterai | `battery/forecast` | 20/menit per IP, dan 120/menit untuk semua klien bersama (inferensi model di CPU server) | 64 KB (riwayat ≤ 512 titik) |
 
 Melewati batas → `429`; body terlalu besar → `413`.
 
@@ -255,10 +256,19 @@ Endpoint integrasi layanan ML baterai (`crates/gfc-rpc` → `ml/src/gfc_ml/serve
 model `rafiqalhaa/chronos2-battery-mesh`):
 
 - `GET /api/v1/gfc/ml/health`: memeriksa `Health` gRPC melalui Unix socket (`GFC_ML_SOCKET`)
-  dan mengembalikan `{ "ok": true, "available": bool, "status": "SERVING"|"UNAVAILABLE"|"DISABLED"|"TIMEOUT", "models": [...], "socket": "..." }`.
+  dan mengembalikan `{ "ok": true, "available": bool, "status": "SERVING"|"UNAVAILABLE"|"DISABLED"|"TIMEOUT", "models": [...] }`.
+  Path socket dan teks galat mentah hanya ditulis ke log server, tidak dikirim ke klien.
 - `POST /api/v1/gfc/battery/forecast`: menerima `history` eksplisit atau `trip_id` heks 32-karakter
   untuk memuat observasi terverifikasi dari `presence_observations` yang terisolasi oleh `mode`
   (`LIVE`|`SIMULASI`, bawaan `SIMULASI`), beserta `planned_duty_modes` (`0..5`) atau
   `planned_duty_mode_names` (`Camp`, `Trek`, `Burst`, `Siaga`, `Cadangan`, `Gateway`) dan
-  `horizon_minutes`. Bila layanan ML/UDS tidak terjangkau, server mengembalikan estimasi aturan
+  `horizon_minutes`.
+  - **Autentikasi:** prakiraan dari `history` yang dikirim klien sendiri bersifat publik. Memuat
+    riwayat trip dari ledger (`trip_id` tanpa `history`) adalah data posko, sehingga wajib
+    `Authorization: Bearer <GFC_ADMIN_TOKEN>` (tanpa header `401`, token salah `403`).
+  - **Riwayat dari ledger:** satu titik per `beacon_id` (penerimaan paling awal), karena beacon yang
+    sama dari banyak relay adalah satu momen baterai; batas 512 titik berlaku setelah dedup. Baris
+    tanpa `status_bits` hasil dekripsi dilewati (flag relay bukan status beacon).
+  - Galat database dijawab `500` dengan pesan umum; detailnya hanya di log server.
+  Bila layanan ML/UDS tidak terjangkau, server mengembalikan estimasi aturan
   linier deterministik dengan `fallback: true`, `ml_available: false`, dan `model: "linear-fallback"`.

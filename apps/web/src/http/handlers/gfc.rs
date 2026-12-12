@@ -1623,19 +1623,30 @@ pub struct BatteryForecastHttpRequest {
     pub horizon_minutes: Option<i32>,
 }
 
+/// Public: reports whether the ML service answers and which models it loaded.
+/// The socket path and raw error text stay in the server log (finding: internal
+/// details must not reach clients).
 pub async fn ml_health(ml: Inject<MlGateway>) -> ApiResponse {
     let status = ml_health_status(&ml).await;
+    if let Some(error) = status.error.as_deref() {
+        tracing::warn!(status = %status.status, error = %error, "ML health check did not succeed");
+    }
     ok_json(json!({
         "ok": true,
         "available": status.available,
         "status": status.status,
         "models": status.models,
-        "socket": status.socket,
-        "error": status.error,
     }))
 }
 
-pub async fn forecast_battery(ml: Inject<MlGateway>, Json(payload): Json<BatteryForecastHttpRequest>) -> ApiResponse {
+/// Battery forecast. A forecast from `history` the client sends itself is public.
+/// Reading a trip's history from the ledger (`trip_id` without `history`) is posko
+/// data, so it needs the admin token.
+pub async fn forecast_battery(anchors: Inject<TrustAnchors>, ml: Inject<MlGateway>, request: Request) -> ApiResponse {
+    let payload: BatteryForecastHttpRequest = match request.json() {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
     let mode = match resolve_mode(payload.mode.as_deref()) {
         Ok(mode) => mode,
         Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
@@ -1686,6 +1697,9 @@ pub async fn forecast_battery(ml: Inject<MlGateway>, Json(payload): Json<Battery
             });
         }
     } else if let Some(raw_trip) = payload.trip_id.as_deref() {
+        if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
+            return response;
+        }
         let Some(trip_bytes) = decode_hex(raw_trip) else {
             return err_json(
                 StatusCode::BAD_REQUEST,
@@ -1697,7 +1711,10 @@ pub async fn forecast_battery(ml: Inject<MlGateway>, Json(payload): Json<Battery
         };
         let rows = match observations::load_trip_battery_history(&trip_id, mode, 512).await {
             Ok(rows) => rows,
-            Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            Err(error) => {
+                tracing::error!(error = %error, "loading battery history failed");
+                return err_json(StatusCode::INTERNAL_SERVER_ERROR, "battery history is unavailable");
+            }
         };
         if rows.is_empty() {
             return err_json(
