@@ -139,6 +139,26 @@ ini baru boleh berisi versi bilangan bulat.
   `revoked_trip_ids` pada daftar revokasi terbaru) — bukan dari parameter bebas.
   Perangkat tercabut tetap menerima `200` agar mengetahui status kepercayaannya.
 
+## Data resmi pada `booking/check`, `headcount`, dan `alerts/issue`
+
+Mode LIVE hanya memakai data MAGMA apa adanya (CLAUDE.md §2.2, §10.2):
+
+| Endpoint | LIVE | SIMULASI |
+|---|---|---|
+| `POST /v1/gfc/booking/check`, `POST /v1/gfc/headcount` | `volcano_code` wajib (`400` bila kosong). Level, rekomendasi (VAR), dan titik puncak diambil dari poller MAGMA byte-for-byte; kode tak dikenal → `404`; belum ada data atau poller berjalan SIMULASI → `503`; data MAGMA tanpa rekomendasi/koordinat → `422`. `recommendation_text` dari klien ditolak (`400`). | Teks dari klien atau contoh bawaan pada kawah demo, berlabel `SIMULATION_SOURCE` + `watermark: "SIMULASI"`. |
+| `POST /v1/gfc/alerts/issue` | `level_text`, `recommendation_text`, `source`, `gfc_fetched_at` diisi server dari MAGMA; `gfc_signed_at` = jam server. Bila klien mengirim teks yang berbeda satu byte pun dari MAGMA → `422`. | `level_text` + `recommendation_text` wajib; `source` selalu `SIMULATION_SOURCE` (nama sumber resmi → `400`); `gfc_fetched_at`/`gfc_signed_at` boleh dikirim untuk replay. |
+
+`headcount` menghitung dari `presence_current` mode yang diminta saja, tanpa
+pendaki sintetis. Respons `booking/check` dan `headcount` memuat `attribution`:
+untuk LIVE berisi `volcano_code`, `level_text`, `level_date` (Tanggal berlaku,
+apa adanya), `recommendation_kind`, `recommendation_published`,
+`recommendation_notice_number`, `source`, `disclaimer`, `fetched_at`, `stale`,
+`stale_label`.
+
+Keterbatasan yang diketahui: `magma_published_at` pada `alerts/issue` LIVE
+masih diisi admin (u64), karena tanggal MAGMA hanya tersedia sebagai teks dan
+tidak ditafsirkan ulang menjadi timestamp.
+
 ## `GET /api/v1/gfc/live/status`
 
 Status MAGMA **apa adanya** untuk halaman Live, dibaca dari `MagmaHub` (cache

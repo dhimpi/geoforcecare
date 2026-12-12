@@ -10,6 +10,8 @@
 //! database `gfc_web_test` (see `.env.testing`). Each `#[laravel::test]` gets an
 //! isolated slot database, rolled back on completion.
 
+mod support;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_protocol::reassemble_ews_fragments;
@@ -145,19 +147,25 @@ fn alert_ids(body: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Issues an alert as admin. SIMULASI alerts carry synthetic text and replay
+/// times; LIVE alerts take text and times from a LIVE-mode fixture poller.
 async fn issue_alert(app: &Application, alert_id: &str, mode: &str, signed_at: u64, ttl: u64, volcano_code: &str) {
-    let body = json!({
+    let mut body = json!({
         "alert_id": alert_id,
         "mode": mode,
         "volcano_code": volcano_code,
-        "level_text": "Level II (Waspada)",
-        "recommendation_text": "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.",
         "magma_published_at": signed_at,
-        "gfc_fetched_at": signed_at,
-        "gfc_signed_at": signed_at,
         "ttl_secs": ttl,
         "zone_ref": "zone-active-primary",
     });
+    if mode == "LIVE" {
+        app.swap(support::live_hub().await);
+    } else {
+        body["level_text"] = json!("Level II (Waspada)");
+        body["recommendation_text"] = json!("Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.");
+        body["gfc_fetched_at"] = json!(signed_at);
+        body["gfc_signed_at"] = json!(signed_at);
+    }
     let response = app
         .post("/api/v1/gfc/alerts/issue")
         .header("authorization", format!("Bearer {ADMIN_TOKEN}"))

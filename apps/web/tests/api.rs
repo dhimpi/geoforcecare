@@ -10,6 +10,8 @@
 //! it back on completion. Tests therefore need no manual cleanup and may run in
 //! parallel.
 
+mod support;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_ledger::ingest::compute_bundle_digest;
@@ -177,22 +179,30 @@ async fn ingest_bundle(
     response.json()
 }
 
+/// LIVE alerts carry no official text: the server takes it from MAGMA. SIMULASI
+/// alerts bring their own synthetic text.
 fn alert_body(alert_id: &str, mode: &str) -> Value {
-    json!({
+    let mut body = json!({
         "alert_id": alert_id,
         "mode": mode,
         "volcano_code": "MAR",
-        "level_text": "Level II (Waspada)",
-        "recommendation_text": "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.",
         "magma_published_at": now_secs(),
-        "gfc_fetched_at": now_secs(),
-        "gfc_signed_at": now_secs(),
         "ttl_secs": 3600,
         "zone_ref": "zone-active-primary",
-    })
+    });
+    if mode != "LIVE" {
+        body["level_text"] = json!("Level II (Waspada)");
+        body["recommendation_text"] = json!("Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.");
+    }
+    body
 }
 
+/// Issues an alert as admin. LIVE swaps in a LIVE-mode fixture poller first, since
+/// LIVE alerts can only be signed from MAGMA data.
 async fn issue_alert(app: &Application, alert_id: &str, mode: &str) -> Value {
+    if mode == "LIVE" {
+        app.swap(support::live_hub().await);
+    }
     let response = app
         .post("/api/v1/gfc/alerts/issue")
         .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
@@ -211,9 +221,10 @@ async fn the_api_reports_laravels_version(app: Application) {
 }
 
 /// The public headcount route is throttled at 120 requests/minute per client
-/// (guest → IP, `0.0.0.0` in tests). Because each app owns its own memory cache,
-/// this count is isolated from every other test: the 121st request is the first
-/// to get `429`.
+/// (guest → IP, `0.0.0.0` in tests). Each app owns its own memory cache, so this
+/// count is isolated from every other test. The limiter refills continuously
+/// (2 per second), so a few extra requests may pass while the loop runs; what
+/// matters is that the first 120 pass and a `429` follows soon after.
 #[laravel::test]
 async fn public_route_returns_429_after_the_rate_limit(app: Application) {
     for _ in 0..120 {
@@ -223,10 +234,15 @@ async fn public_route_returns_429_after_the_rate_limit(app: Application) {
             .assert_status(200);
     }
 
-    app.post("/api/v1/gfc/headcount")
-        .json(json!({ "waypoints": [] }))
-        .await
-        .assert_status(429);
+    let mut limited = false;
+    for _ in 0..20 {
+        let response = app.post("/api/v1/gfc/headcount").json(json!({ "waypoints": [] })).await;
+        if response.status() == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "the limiter must answer 429 shortly after 120 requests");
 }
 
 // Each scenario is its own `#[laravel::test]`, so `refresh_database` gives it an
@@ -466,23 +482,54 @@ async fn admin_routes_require_token_and_keep_audit_chain(app: Application) {
     );
 }
 
+/// Puts one `presence_current` row for a registered trip at `(lat, lon)`.
+async fn place_hiker(trip_id: [u8; 16], mode: &str, lat: f64, lon: f64) {
+    let trip = trip_id.to_vec();
+    let now = i64::try_from(now_secs()).expect("time fits i64");
+    db::query!(
+        r#"
+        INSERT INTO presence_current (trip_id, mode, last_seen, last_geom, flags)
+        VALUES ({trip}, {mode}, {now}, ST_SetSRID(ST_MakePoint({lon}, {lat}), 4326), 0)
+        "#
+    )
+    .insert()
+    .await
+    .expect("insert presence");
+}
+
+/// Headcount counts the ledger projection of the requested mode only, with no
+/// synthetic hikers, and defaults to SIMULASI.
 #[laravel::test]
-async fn headcount_isolates_modes_and_defaults_to_simulasi(app: Application) {
+async fn headcount_counts_ledger_presence_per_mode_and_defaults_to_simulasi(app: Application) {
+    app.swap(support::live_hub().await);
+    // Just south of the MAR summit, inside 3 km: one LIVE hiker, two SIMULASI ones.
+    register_trip(&app, [0x51; 16], Some("LIVE")).await;
+    register_trip(&app, [0x52; 16], Some("SIMULASI")).await;
+    register_trip(&app, [0x53; 16], Some("SIMULASI")).await;
+    place_hiker([0x51; 16], "LIVE", -0.3840, 100.4736).await;
+    place_hiker([0x52; 16], "SIMULASI", -0.3840, 100.4736).await;
+    place_hiker([0x53; 16], "SIMULASI", -0.3841, 100.4737).await;
+
     let simulasi = app
         .post("/api/v1/gfc/headcount")
         .json(json!({ "mode": "SIMULASI", "waypoints": [] }))
         .await
         .json();
     assert_eq!(simulasi["mode"], json!("SIMULASI"), "{simulasi}");
-    assert_eq!(simulasi["total_inside"], json!(1), "{simulasi}");
+    assert_eq!(simulasi["total_inside"], json!(2), "{simulasi}");
 
     let live = app
         .post("/api/v1/gfc/headcount")
-        .json(json!({ "mode": "LIVE", "waypoints": [] }))
+        .json(json!({ "mode": "LIVE", "volcano_code": "MAR", "waypoints": [] }))
         .await
         .json();
     assert_eq!(live["mode"], json!("LIVE"), "{live}");
     assert_eq!(live["total_inside"], json!(1), "{live}");
+    assert_eq!(
+        live["recommendation_text"],
+        json!(support::MAR_RECOMMENDATION),
+        "{live}"
+    );
 
     let default_headcount = app
         .post("/api/v1/gfc/headcount")
@@ -490,6 +537,178 @@ async fn headcount_isolates_modes_and_defaults_to_simulasi(app: Application) {
         .await
         .json();
     assert_eq!(default_headcount["mode"], json!("SIMULASI"), "{default_headcount}");
+}
+
+/// LIVE booking checks use MAGMA's recommendation and summit for the requested
+/// code, verbatim, and never a client text or the demo crater (review #2, #4).
+#[laravel::test]
+async fn live_booking_check_uses_magma_data_for_the_requested_volcano(app: Application) {
+    // Without LIVE data (tests run a SIMULASI poller) LIVE is unavailable, not invented.
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": "MAR", "waypoints": [] }))
+        .await
+        .assert_status(503);
+
+    app.swap(support::live_hub().await);
+    let (summit_lat, summit_lon) = support::LIVE_SUMMIT;
+    let through_summit = json!([
+        { "lat": summit_lat - 0.05, "lon": summit_lon },
+        { "lat": summit_lat + 0.05, "lon": summit_lon },
+    ]);
+
+    let blocked = app
+        .post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": support::LIVE_CODE, "waypoints": through_summit }))
+        .await;
+    blocked.assert_status(200);
+    let blocked: Value = blocked.json();
+    assert_eq!(blocked["blocked_by_active_zone"], json!(true), "{blocked}");
+    assert_eq!(
+        blocked["recommendation_text"],
+        json!(support::LIVE_RECOMMENDATION),
+        "{blocked}"
+    );
+    assert_eq!(
+        blocked["attribution"]["source"],
+        json!("MAGMA Indonesia, PVMBG"),
+        "{blocked}"
+    );
+    assert_eq!(
+        blocked["attribution"]["level_text"],
+        json!(support::LIVE_LEVEL_TEXT),
+        "{blocked}"
+    );
+    assert_eq!(blocked["attribution"]["level_date"], json!("2026-12-09"), "{blocked}");
+    assert_eq!(blocked["attribution"]["recommendation_kind"], json!("VAR"), "{blocked}");
+    assert_eq!(
+        blocked["attribution"]["disclaimer"],
+        json!("Bukan kanal peringatan resmi PVMBG"),
+        "{blocked}"
+    );
+
+    // The same route checked against MAR (far away) is not blocked: the centre
+    // follows the code instead of a hard-coded crater.
+    let elsewhere = app
+        .post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": "MAR", "waypoints": through_summit }))
+        .await
+        .json();
+    assert_eq!(elsewhere["blocked_by_active_zone"], json!(false), "{elsewhere}");
+
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({
+            "mode": "LIVE",
+            "volcano_code": support::LIVE_CODE,
+            "recommendation_text": "radius 1 km dari kawah",
+            "waypoints": [],
+        }))
+        .await
+        .assert_status(400);
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "volcano_code": "ZZZ", "waypoints": [] }))
+        .await
+        .assert_status(404);
+    app.post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "LIVE", "waypoints": [] }))
+        .await
+        .assert_status(400);
+
+    // SIMULASI never speaks in MAGMA's name.
+    let simulasi = app
+        .post("/api/v1/gfc/booking/check")
+        .json(json!({ "mode": "SIMULASI", "waypoints": through_summit }))
+        .await
+        .json();
+    assert_eq!(
+        simulasi["attribution"]["source"],
+        json!(gfc_magma::SIMULATION_SOURCE),
+        "{simulasi}"
+    );
+    assert_eq!(simulasi["attribution"]["watermark"], json!("SIMULASI"), "{simulasi}");
+}
+
+/// SIMULASI booking checks still evaluate the route against the demo zone, and
+/// bad input is a `400` (moved here from handler unit tests, which cannot hold
+/// the poller).
+#[laravel::test]
+async fn simulasi_booking_check_evaluates_routes_and_rejects_bad_input(app: Application) {
+    let check = |body: Value| {
+        let app = &app;
+        async move { app.post("/api/v1/gfc/booking/check").json(body).await }
+    };
+
+    let inside: Value = check(json!({
+        "mode": "SIMULASI",
+        "waypoints": [{ "lat": -0.4100, "lon": 100.4736 }, { "lat": -0.3810, "lon": 100.4736 }],
+    }))
+    .await
+    .json();
+    assert_eq!(inside["blocked_by_active_zone"], json!(true), "{inside}");
+
+    let outside: Value = check(json!({
+        "waypoints": [{ "lat": -0.5000, "lon": 100.4736 }, { "lat": -0.5200, "lon": 100.4900 }],
+    }))
+    .await
+    .json();
+    assert_eq!(
+        outside["mode"],
+        json!("SIMULASI"),
+        "blank mode never means LIVE: {outside}"
+    );
+    assert_eq!(outside["blocked_by_active_zone"], json!(false), "{outside}");
+
+    check(json!({ "mode": "SIMLASI_TYPO", "waypoints": [] }))
+        .await
+        .assert_status(400);
+    check(json!({ "mode": "SIMULASI", "waypoints": [{ "lat": 120.0, "lon": 100.4736 }] }))
+        .await
+        .assert_status(400);
+}
+
+/// LIVE alerts are signed only over MAGMA's own text; SIMULASI alerts may not
+/// borrow MAGMA's name (review #2).
+#[laravel::test]
+async fn live_alerts_sign_magma_text_verbatim_and_refuse_edits(app: Application) {
+    let issued = issue_alert(&app, "alert-live-verbatim", "LIVE").await;
+    assert_eq!(
+        issued["signed_alert"]["recommendation_text"],
+        json!(support::MAR_RECOMMENDATION),
+        "{issued}"
+    );
+    assert_eq!(
+        issued["signed_alert"]["level_text"],
+        json!(support::LIVE_LEVEL_TEXT),
+        "{issued}"
+    );
+    assert_eq!(
+        issued["signed_alert"]["source"],
+        json!("MAGMA Indonesia, PVMBG"),
+        "{issued}"
+    );
+
+    let mut edited = alert_body("alert-live-edited", "LIVE");
+    edited["recommendation_text"] = json!("Masyarakat tidak diperbolehkan memasuki wilayah radius 5 km.");
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(edited)
+        .await
+        .assert_status(422);
+
+    let mut same = alert_body("alert-live-same", "LIVE");
+    same["recommendation_text"] = json!(support::MAR_RECOMMENDATION);
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(same)
+        .await
+        .assert_status(200);
+
+    let mut borrowed = alert_body("alert-sim-borrowed", "SIMULASI");
+    borrowed["source"] = json!("MAGMA Indonesia, PVMBG");
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(borrowed)
+        .await
+        .assert_status(400);
 }
 
 #[laravel::test]

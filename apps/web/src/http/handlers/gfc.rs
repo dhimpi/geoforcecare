@@ -9,11 +9,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gfc_exposure::headcount::{PresenceSnapshot, headcount};
+use gfc_exposure::headcount::headcount;
 use gfc_exposure::route::check_route_exposure;
 use gfc_exposure::zone::OfficialZone;
 use gfc_exposure::{LatLon, OperationalMode};
 use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
+use gfc_magma::overview::overview;
+use gfc_magma::{DataMode, MagmaHub, SIMULATION_SOURCE};
 use gfc_protocol::{derive_trip_keys, epoch_of, reassemble_ews_fragments, split_ews_payload};
 use gfc_trust::alert::{AlertMode, SignedAlert, UnsignedAlert};
 use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN};
@@ -190,10 +192,189 @@ fn parse_waypoints(waypoints: &[WaypointInput]) -> Result<Vec<LatLon>, &'static 
     Ok(points)
 }
 
-fn default_crater() -> LatLon {
+/// Demo crater centre for SIMULASI only (Marapi summit). LIVE never uses it: the
+/// centre comes from MAGMA's own volcano data for the requested code.
+fn simulation_demo_crater() -> LatLon {
     LatLon::new(-0.3808, 100.4736).unwrap_or(LatLon {
         lat: -0.3808,
         lon: 100.4736,
+    })
+}
+
+/// Sample recommendation for SIMULASI when the client sends none. Labelled with
+/// [`SIMULATION_SOURCE`], never with MAGMA's name.
+const SIMULATION_SAMPLE_RECOMMENDATION: &str =
+    "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek).";
+
+/// The zone a booking check or headcount evaluates, with what the response must
+/// show about where it came from.
+struct ZoneInputs {
+    zone: OfficialZone,
+    attribution: serde_json::Value,
+}
+
+/// Builds the zone for `mode`.
+///
+/// LIVE: level, recommendation and summit come from the MAGMA poller byte for
+/// byte; a client-supplied text is refused, an unknown code is `404`, and no data
+/// yet is `503` (CLAUDE.md §2.2, §10.2). SIMULASI: the client's text or the
+/// sample, on the demo crater, labelled as simulation.
+fn zone_inputs(
+    hub: &MagmaHub,
+    mode: OperationalMode,
+    volcano_code: Option<&str>,
+    recommendation_text: Option<String>,
+) -> Result<ZoneInputs, ApiResponse> {
+    match mode {
+        OperationalMode::Live => {
+            if recommendation_text.is_some() {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "recommendation_text hanya diterima pada mode SIMULASI; mode LIVE memakai rekomendasi MAGMA apa adanya",
+                ));
+            }
+            let live = live_volcano(hub, volcano_code)?;
+            let zone = OfficialZone::from_magma_recommendation(
+                "zone-live-magma",
+                live.code.clone(),
+                OperationalMode::Live,
+                live.source,
+                // MAGMA's publication date stays a verbatim string in the
+                // response; it is not reparsed into a timestamp here.
+                0,
+                live.crater,
+                live.recommendation_text.clone(),
+            );
+            Ok(ZoneInputs {
+                zone,
+                attribution: live.attribution(),
+            })
+        }
+        OperationalMode::Simulasi => {
+            let code = volcano_code
+                .map(str::trim)
+                .filter(|code| !code.is_empty())
+                .unwrap_or("MAR")
+                .to_owned();
+            let text = recommendation_text.unwrap_or_else(|| SIMULATION_SAMPLE_RECOMMENDATION.to_owned());
+            let zone = OfficialZone::from_magma_recommendation(
+                "zone-simulasi-demo",
+                code.clone(),
+                OperationalMode::Simulasi,
+                SIMULATION_SOURCE,
+                0,
+                simulation_demo_crater(),
+                text,
+            );
+            Ok(ZoneInputs {
+                zone,
+                attribution: json!({
+                    "volcano_code": code,
+                    "source": SIMULATION_SOURCE,
+                    "watermark": "SIMULASI",
+                    "synthetic_zone": true,
+                }),
+            })
+        }
+    }
+}
+
+/// One volcano's official data, verbatim, from the MAGMA poller.
+struct LiveVolcano {
+    code: String,
+    name: String,
+    level_text: String,
+    level_date: Option<String>,
+    recommendation_text: String,
+    recommendation_kind: &'static str,
+    recommendation_published: Option<String>,
+    recommendation_notice_number: Option<String>,
+    crater: LatLon,
+    source: &'static str,
+    disclaimer: &'static str,
+    fetched_at: u64,
+    stale: bool,
+    stale_label: Option<&'static str>,
+}
+
+impl LiveVolcano {
+    fn attribution(&self) -> serde_json::Value {
+        json!({
+            "volcano_code": self.code,
+            "volcano_name": self.name,
+            "level_text": self.level_text,
+            "level_date": self.level_date,
+            "recommendation_kind": self.recommendation_kind,
+            "recommendation_published": self.recommendation_published,
+            "recommendation_notice_number": self.recommendation_notice_number,
+            "source": self.source,
+            "disclaimer": self.disclaimer,
+            "fetched_at": self.fetched_at,
+            "stale": self.stale,
+            "stale_label": self.stale_label,
+        })
+    }
+}
+
+fn live_volcano(hub: &MagmaHub, volcano_code: Option<&str>) -> Result<LiveVolcano, ApiResponse> {
+    if hub.mode() != DataMode::Live {
+        return Err(err_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "data LIVE MAGMA tidak tersedia: poller berjalan dalam mode SIMULASI",
+        ));
+    }
+    let Some(code) = volcano_code.map(str::trim).filter(|code| !code.is_empty()) else {
+        return Err(err_json(StatusCode::BAD_REQUEST, "volcano_code wajib untuk mode LIVE"));
+    };
+    let (Some(status), Some(var)) = (hub.status_date(), hub.var()) else {
+        return Err(err_json(StatusCode::SERVICE_UNAVAILABLE, "data MAGMA belum tersedia"));
+    };
+    let list = hub.volcano_list();
+    let found = overview(
+        &status.data,
+        list.as_ref().map(|l| l.data.as_slice()),
+        Some(var.data.as_slice()),
+    )
+    .into_iter()
+    .find(|v| v.code.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(code)));
+    let Some(found) = found else {
+        return Err(err_json(
+            StatusCode::NOT_FOUND,
+            "volcano_code tidak dikenal di data MAGMA",
+        ));
+    };
+    let Some(recommendation) = found.recommendation else {
+        return Err(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "MAGMA belum menerbitkan rekomendasi untuk gunung ini",
+        ));
+    };
+    let crater = match (found.latitude, found.longitude) {
+        (Some(lat), Some(lon)) => LatLon::new(lat, lon).ok(),
+        _ => None,
+    };
+    let Some(crater) = crater else {
+        return Err(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "data MAGMA tidak memuat koordinat puncak yang valid untuk gunung ini",
+        ));
+    };
+    let stale = status.stale || var.stale;
+    Ok(LiveVolcano {
+        code: found.code.unwrap_or_else(|| code.to_owned()),
+        name: found.name,
+        level_text: found.level_text,
+        level_date: found.level_date,
+        recommendation_text: recommendation.text,
+        recommendation_kind: recommendation.kind,
+        recommendation_published: recommendation.published,
+        recommendation_notice_number: recommendation.notice_number,
+        crater,
+        source: status.source,
+        disclaimer: status.disclaimer,
+        fetched_at: status.fetched_at_unix.min(var.fetched_at_unix),
+        stale,
+        stale_label: status.stale_label.or(var.stale_label),
     })
 }
 
@@ -232,132 +413,71 @@ pub async fn status() -> Json<serde_json::Value> {
     }))
 }
 
-pub async fn check_booking(Json(payload): Json<BookingCheckRequest>) -> Json<serde_json::Value> {
+pub async fn check_booking(hub: Inject<MagmaHub>, Json(payload): Json<BookingCheckRequest>) -> ApiResponse {
     let mode = match resolve_mode(payload.mode.as_deref()) {
         Ok(m) => m,
-        Err(msg) => {
-            return Json(json!({
-                "ok": false,
-                "error": msg
-            }));
-        }
+        Err(msg) => return err_json(StatusCode::BAD_REQUEST, msg),
     };
-
     let points = match parse_waypoints(&payload.waypoints) {
         Ok(pts) => pts,
-        Err(msg) => {
-            return Json(json!({
-                "ok": false,
-                "mode": mode,
-                "error": msg
-            }));
-        }
+        Err(msg) => return err_json(StatusCode::BAD_REQUEST, msg),
     };
+    let inputs = match zone_inputs(&hub, mode, payload.volcano_code.as_deref(), payload.recommendation_text) {
+        Ok(inputs) => inputs,
+        Err(response) => return response,
+    };
+    let recommendation_text = inputs.zone.recommendation_text.clone();
+    let needs_manual_verification = inputs.zone.needs_manual_verification();
 
-    let volcano_code = payload.volcano_code.unwrap_or_else(|| "MAR".to_owned());
-    let recommendation_text = payload.recommendation_text.unwrap_or_else(|| {
-        "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek).".to_owned()
-    });
-
-    let zone = OfficialZone::from_magma_recommendation(
-        "zone-active-primary",
-        volcano_code,
-        mode,
-        "MAGMA Indonesia, PVMBG",
-        1_796_860_000,
-        default_crater(),
-        recommendation_text.clone(),
-    );
-    let needs_manual_verification = zone.needs_manual_verification();
-
-    match check_route_exposure(&points, &[zone], mode) {
-        Ok(report) => Json(json!(BookingCheckResponse {
-            mode: report.mode,
-            blocked_by_active_zone: report.blocked_by_active_zone,
-            intersecting_zone_count: report.intersecting_zones.len(),
-            manual_review_count: report.manual_review_zones.len(),
-            recommendation_text,
-            needs_manual_verification,
-        })),
-        Err(_) => Json(json!({
-            "ok": false,
-            "mode": mode,
-            "error": "route exposure evaluation failed",
-            "recommendation_text": recommendation_text,
-            "needs_manual_verification": needs_manual_verification
-        })),
+    match check_route_exposure(&points, &[inputs.zone], mode) {
+        Ok(report) => {
+            let mut body = json!(BookingCheckResponse {
+                mode: report.mode,
+                blocked_by_active_zone: report.blocked_by_active_zone,
+                intersecting_zone_count: report.intersecting_zones.len(),
+                manual_review_count: report.manual_review_zones.len(),
+                recommendation_text,
+                needs_manual_verification,
+            });
+            body["ok"] = json!(true);
+            body["attribution"] = inputs.attribution;
+            ok_json(body)
+        }
+        Err(_) => err_json(StatusCode::INTERNAL_SERVER_ERROR, "route exposure evaluation failed"),
     }
 }
 
-pub async fn sample_headcount(Json(payload): Json<BookingCheckRequest>) -> Json<serde_json::Value> {
+pub async fn sample_headcount(hub: Inject<MagmaHub>, Json(payload): Json<BookingCheckRequest>) -> ApiResponse {
     let mode = match resolve_mode(payload.mode.as_deref()) {
         Ok(m) => m,
-        Err(msg) => {
-            return Json(json!({
-                "ok": false,
-                "error": msg
-            }));
-        }
+        Err(msg) => return err_json(StatusCode::BAD_REQUEST, msg),
+    };
+    let inputs = match zone_inputs(&hub, mode, payload.volcano_code.as_deref(), payload.recommendation_text) {
+        Ok(inputs) => inputs,
+        Err(response) => return response,
     };
 
-    let volcano_code = payload.volcano_code.unwrap_or_else(|| "MAR".to_owned());
-    let recommendation_text = payload.recommendation_text.unwrap_or_else(|| {
-        "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas (Kawah Verbeek).".to_owned()
-    });
+    // Positions come from the ledger projection of the requested mode only; there
+    // are no synthetic hikers here.
+    let snapshots = match observations::current_snapshots(mode).await {
+        Ok(snapshots) => snapshots,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
 
-    let zone = OfficialZone::from_magma_recommendation(
-        "zone-active-primary",
-        volcano_code,
-        mode,
-        "MAGMA Indonesia, PVMBG",
-        1_796_860_000,
-        default_crater(),
-        recommendation_text.clone(),
-    );
-
-    // Sample snapshots cover both modes so headcount's mode filter performs the
-    // isolation (LIVE never counts SIMULASI and vice versa). Each mode sees one
-    // synthetic hiker, matching the requested mode instead of forcing LIVE.
-    let snapshots = vec![
-        PresenceSnapshot {
-            trip_id: [0x10; 16],
-            mode: OperationalMode::Live,
-            position: LatLon {
-                lat: -0.3840,
-                lon: 100.4736,
-            },
-            sos: false,
-            moving: true,
-            off_trail: false,
-        },
-        PresenceSnapshot {
-            trip_id: [0x20; 16],
-            mode: OperationalMode::Simulasi,
-            position: LatLon {
-                lat: -0.3840,
-                lon: 100.4736,
-            },
-            sos: false,
-            moving: true,
-            off_trail: false,
-        },
-    ];
-
-    match headcount(&zone, &snapshots, mode) {
-        Ok(hc) => Json(json!({
+    match headcount(&inputs.zone, &snapshots, mode) {
+        Ok(hc) => ok_json(json!({
+            "ok": true,
             "zone_id": hc.zone_id,
             "mode": hc.mode,
             "total_inside": hc.total_inside,
             "sos_count": hc.sos_count,
             "stationary_count": hc.stationary_count,
             "off_trail_count": hc.off_trail_count,
-            "recommendation_text": recommendation_text
+            "recommendation_text": inputs.zone.recommendation_text,
+            "needs_manual_verification": inputs.zone.needs_manual_verification(),
+            "attribution": inputs.attribution,
         })),
-        Err(_) => Json(json!({
-            "ok": false,
-            "mode": mode,
-            "error": "headcount evaluation failed"
-        })),
+        Err(_) => err_json(StatusCode::INTERNAL_SERVER_ERROR, "headcount evaluation failed"),
     }
 }
 
@@ -623,11 +743,17 @@ pub struct AlertIssueHttpRequest {
     pub mode: Option<String>,
     pub source: Option<String>,
     pub volcano_code: String,
-    pub level_text: String,
-    pub recommendation_text: String,
+    /// SIMULASI only. LIVE takes the level text from MAGMA; a value sent here must
+    /// equal it byte for byte.
+    pub level_text: Option<String>,
+    /// SIMULASI only. LIVE takes the recommendation from MAGMA; a value sent here
+    /// must equal it byte for byte.
+    pub recommendation_text: Option<String>,
     pub magma_published_at: u64,
-    pub gfc_fetched_at: u64,
-    pub gfc_signed_at: u64,
+    /// SIMULASI only (replays); LIVE uses the poller's fetch time.
+    pub gfc_fetched_at: Option<u64>,
+    /// SIMULASI only (replays); LIVE uses the server clock.
+    pub gfc_signed_at: Option<u64>,
     pub ttl_secs: u64,
     pub zone_ref: String,
 }
@@ -649,7 +775,7 @@ pub struct ActiveAlertsQuery {
     pub now_unix: Option<u64>,
 }
 
-pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> ApiResponse {
+pub async fn issue_alert(anchors: Inject<TrustAnchors>, hub: Inject<MagmaHub>, request: Request) -> ApiResponse {
     if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
         return response;
     }
@@ -662,18 +788,72 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> Api
         Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
     };
 
-    let draft = UnsignedAlert {
-        alert_id: payload.alert_id,
-        mode,
-        source: payload.source.unwrap_or_else(|| "MAGMA Indonesia, PVMBG".to_owned()),
-        volcano_code: payload.volcano_code,
-        level_text: payload.level_text,
-        recommendation_text: payload.recommendation_text,
-        magma_published_at: payload.magma_published_at,
-        gfc_fetched_at: payload.gfc_fetched_at,
-        gfc_signed_at: payload.gfc_signed_at,
-        ttl_secs: payload.ttl_secs,
-        zone_ref: payload.zone_ref,
+    let now = now_secs();
+    let draft = match mode {
+        // LIVE: every official field comes from the MAGMA poller, verbatim, and the
+        // times from the server. Admin input may only repeat MAGMA's text exactly
+        // (CLAUDE.md §2.2, §6.2, §10.2).
+        AlertMode::Live => {
+            let live = match live_volcano(&hub, Some(&payload.volcano_code)) {
+                Ok(live) => live,
+                Err(response) => return response,
+            };
+            let differs = |sent: &Option<String>, official: &str| sent.as_deref().is_some_and(|text| text != official);
+            if differs(&payload.level_text, &live.level_text)
+                || differs(&payload.recommendation_text, &live.recommendation_text)
+                || differs(&payload.source, live.source)
+            {
+                return err_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "mode LIVE hanya menandatangani teks MAGMA apa adanya; level_text/recommendation_text/source berbeda dari data MAGMA",
+                );
+            }
+            UnsignedAlert {
+                alert_id: payload.alert_id,
+                mode,
+                source: live.source.to_owned(),
+                volcano_code: live.code,
+                level_text: live.level_text,
+                recommendation_text: live.recommendation_text,
+                magma_published_at: payload.magma_published_at,
+                gfc_fetched_at: live.fetched_at,
+                gfc_signed_at: now,
+                ttl_secs: payload.ttl_secs,
+                zone_ref: payload.zone_ref,
+            }
+        }
+        AlertMode::Simulasi => {
+            if payload
+                .source
+                .as_deref()
+                .is_some_and(|source| source != SIMULATION_SOURCE)
+            {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "peringatan SIMULASI selalu bersumber simulasi; jangan memakai nama sumber resmi",
+                );
+            }
+            let (Some(level_text), Some(recommendation_text)) = (payload.level_text, payload.recommendation_text)
+            else {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "level_text dan recommendation_text wajib untuk peringatan SIMULASI",
+                );
+            };
+            UnsignedAlert {
+                alert_id: payload.alert_id,
+                mode,
+                source: SIMULATION_SOURCE.to_owned(),
+                volcano_code: payload.volcano_code,
+                level_text,
+                recommendation_text,
+                magma_published_at: payload.magma_published_at,
+                gfc_fetched_at: payload.gfc_fetched_at.unwrap_or(now),
+                gfc_signed_at: payload.gfc_signed_at.unwrap_or(now),
+                ttl_secs: payload.ttl_secs,
+                zone_ref: payload.zone_ref,
+            }
+        }
     };
 
     let signed = match SignedAlert::sign(&anchors.receipt_signer, draft) {
@@ -702,7 +882,6 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> Api
     let mut payload_sha256 = [0u8; 32];
     payload_sha256.copy_from_slice(hasher.finalize().as_slice());
 
-    let now = now_secs();
     let event = TransparencyEvent::AlertSigned {
         alert_id: signed.alert_id.clone(),
         volcano_code: signed.volcano_code.clone(),
@@ -1313,117 +1492,6 @@ mod tests {
     }
 
     #[test]
-    fn check_booking_blocks_route_inside_danger_radius() {
-        let rt = runtime();
-        let req = BookingCheckRequest {
-            mode: Some("LIVE".to_owned()),
-            volcano_code: Some("MAR".to_owned()),
-            recommendation_text: Some(
-                "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas.".to_owned(),
-            ),
-            waypoints: vec![
-                WaypointInput {
-                    lat: -0.4100,
-                    lon: 100.4736,
-                },
-                WaypointInput {
-                    lat: -0.3810,
-                    lon: 100.4736,
-                },
-            ],
-        };
-
-        let Json(body) = rt.block_on(check_booking(Json(req)));
-        assert_eq!(body["blocked_by_active_zone"], json!(true));
-        assert!(body["intersecting_zone_count"].as_u64().unwrap_or(0) >= 1);
-    }
-
-    #[test]
-    fn check_booking_allows_safe_route_outside_radius() {
-        let rt = runtime();
-        let req = BookingCheckRequest {
-            mode: Some("LIVE".to_owned()),
-            volcano_code: Some("MAR".to_owned()),
-            recommendation_text: Some(
-                "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km dari pusat aktivitas.".to_owned(),
-            ),
-            waypoints: vec![
-                WaypointInput {
-                    lat: -0.5000,
-                    lon: 100.4736,
-                },
-                WaypointInput {
-                    lat: -0.5200,
-                    lon: 100.4900,
-                },
-            ],
-        };
-
-        let Json(body) = rt.block_on(check_booking(Json(req)));
-        assert_eq!(body["blocked_by_active_zone"], json!(false));
-        assert_eq!(body["intersecting_zone_count"], json!(0));
-    }
-
-    #[test]
-    fn handlers_isolate_live_and_simulasi_and_reject_invalid_input() {
-        let rt = runtime();
-
-        let live_booking = BookingCheckRequest {
-            mode: Some("LIVE".to_owned()),
-            volcano_code: None,
-            recommendation_text: None,
-            waypoints: vec![WaypointInput {
-                lat: -0.5000,
-                lon: 100.4736,
-            }],
-        };
-        let Json(live_booking_res) = rt.block_on(check_booking(Json(live_booking)));
-        assert_eq!(live_booking_res["mode"], json!(OperationalMode::Live));
-
-        let sim_booking = BookingCheckRequest {
-            mode: Some("SIMULASI".to_owned()),
-            volcano_code: None,
-            recommendation_text: None,
-            waypoints: vec![WaypointInput {
-                lat: -0.5000,
-                lon: 100.4736,
-            }],
-        };
-        let Json(sim_booking_res) = rt.block_on(check_booking(Json(sim_booking)));
-        assert_eq!(sim_booking_res["mode"], json!(OperationalMode::Simulasi));
-
-        let bad_mode_req = BookingCheckRequest {
-            mode: Some("SIMLASI_TYPO".to_owned()),
-            volcano_code: None,
-            recommendation_text: None,
-            waypoints: vec![],
-        };
-        let Json(bad_mode_res) = rt.block_on(check_booking(Json(bad_mode_req)));
-        assert_eq!(bad_mode_res["ok"], json!(false));
-
-        let bad_coord_req = BookingCheckRequest {
-            mode: Some("LIVE".to_owned()),
-            volcano_code: None,
-            recommendation_text: None,
-            waypoints: vec![WaypointInput {
-                lat: 120.0,
-                lon: 100.4736,
-            }],
-        };
-        let Json(bad_coord_res) = rt.block_on(check_booking(Json(bad_coord_req)));
-        assert_eq!(bad_coord_res["ok"], json!(false));
-
-        let sim_hc_req = BookingCheckRequest {
-            mode: Some("SIMULASI".to_owned()),
-            volcano_code: None,
-            recommendation_text: None,
-            waypoints: vec![],
-        };
-        let Json(sim_hc_res) = rt.block_on(sample_headcount(Json(sim_hc_req)));
-        assert_eq!(sim_hc_res["mode"], json!(OperationalMode::Simulasi));
-    }
-
-    #[test]
     fn missing_or_blank_mode_resolves_to_simulasi_never_live() {
         assert_eq!(resolve_mode(None), Ok(OperationalMode::Simulasi));
         assert_eq!(resolve_mode(Some("")), Ok(OperationalMode::Simulasi));
@@ -1438,67 +1506,6 @@ mod tests {
         assert_eq!(resolve_alert_mode(Some("  ")), Ok(AlertMode::Simulasi));
         assert_eq!(resolve_alert_mode(Some("LIVE")), Ok(AlertMode::Live));
         assert!(resolve_alert_mode(Some("SIMLASI_TYPO")).is_err());
-
-        let rt = runtime();
-        for raw in [None, Some(String::new()), Some("   ".to_owned())] {
-            let req = BookingCheckRequest {
-                mode: raw,
-                volcano_code: None,
-                recommendation_text: None,
-                waypoints: vec![WaypointInput {
-                    lat: -0.5000,
-                    lon: 100.4736,
-                }],
-            };
-            let Json(body) = rt.block_on(check_booking(Json(req)));
-            assert_eq!(body["mode"], json!(OperationalMode::Simulasi));
-            assert_ne!(body["mode"], json!(OperationalMode::Live));
-        }
-
-        let Json(bad) = rt.block_on(check_booking(Json(BookingCheckRequest {
-            mode: Some("".to_owned()),
-            volcano_code: None,
-            recommendation_text: None,
-            waypoints: vec![],
-        })));
-        assert_eq!(bad["mode"], json!(OperationalMode::Simulasi));
-    }
-
-    #[test]
-    fn headcount_returns_valid_count_for_simulasi_and_live() {
-        let rt = runtime();
-
-        let run = |mode: Option<&str>| {
-            let req = BookingCheckRequest {
-                mode: mode.map(str::to_owned),
-                volcano_code: None,
-                recommendation_text: None,
-                waypoints: vec![],
-            };
-            let Json(body) = rt.block_on(sample_headcount(Json(req)));
-            body
-        };
-
-        let sim = run(Some("SIMULASI"));
-        assert_ne!(sim["ok"], json!(false), "SIMULASI headcount must not fail: {sim}");
-        assert_eq!(sim["mode"], json!(OperationalMode::Simulasi));
-        assert_eq!(sim["total_inside"], json!(1));
-        assert_eq!(sim["sos_count"], json!(0));
-        assert_eq!(sim["stationary_count"], json!(0));
-
-        let live = run(Some("LIVE"));
-        assert_ne!(live["ok"], json!(false), "LIVE headcount must not fail: {live}");
-        assert_eq!(live["mode"], json!(OperationalMode::Live));
-        assert_eq!(live["total_inside"], json!(1));
-
-        let default = run(None);
-        assert_ne!(
-            default["ok"],
-            json!(false),
-            "default headcount must not fail: {default}"
-        );
-        assert_eq!(default["mode"], json!(OperationalMode::Simulasi));
-        assert_eq!(default["total_inside"], json!(1));
     }
 
     #[test]
