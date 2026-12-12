@@ -2,6 +2,7 @@
 
 - Status: **Diterima** (butir di bagian "Butir terbuka" menunggu keputusan tim)
 - Tanggal: 2026-12-10
+- Diperbarui: 2026-12-12 — label "Tanggal berlaku" di §3.1
 - Melanjutkan [ADR-0003](0003-api-magma.md) (keputusan 2 dan 7). Dasar: isi respons nyata dari eksplorasi
   10 Des 2026 (tersimpan lokal di `data/cache/`, tidak di-commit) dan kebutuhan di `DESIGN.md` §6–§14.
 
@@ -82,7 +83,12 @@ diukur.
 
 1. Level dan rekomendasi tampil verbatim dengan sumber, waktu terbit, dan waktu diambil (KTK §8.1).
    `ga_status` (angka) hanya untuk urutan dan cek konsistensi dengan `status-date`; bila berbeda, yang
-   tampil tetap teks `status-date` beserta tanda "perlu verifikasi".
+   tampil tetap teks `status-date` beserta tanda "perlu verifikasi". Tanggal per gunung dari `status-date`
+   berlabel **"Tanggal berlaku"**, istilah MAGMA sendiri (judul endpoint di dokumentasi resmi: "Tingkat
+   Aktivitas Gunung Api dan Tanggal Berlaku"), dan tampil apa adanya tanpa tafsiran tambahan seperti
+   "berlaku sejak" atau "tanggal laporan terakhir" (KTK §8.3). Berlaku untuk `GET /api/v1/gfc/live/status`
+   dan halaman Live; diputuskan 12 Des 2026
+   ([PR #1](https://github.com/dhimpi/geoforcecare/pull/1#issuecomment-7655289252)).
 2. Rekomendasi yang ditampilkan adalah publikasi resmi terbaru (VAR, VEN, atau laporan khusus), selalu
    dengan jenis dan tanggal publikasinya.
 3. Sumber zona, berurutan:

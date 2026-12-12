@@ -6,12 +6,12 @@ Tidak ada model yang memprediksi status, erupsi, lahar, atau tingkat aktivitas g
 
 | Modul | Metode | Status |
 |---|---|---|
-| `battery/` | Chronos-2 + kovariat duty-cycle | kerangka (Hari 2) |
+| `battery/` | `rafiqalhaa/chronos2-battery-mesh` (fine-tune Chronos-2) + kovariat duty-cycle | terintegrasi (CPU `float32`) |
 | `position/` | Particle filter graf jalur + DEM, Tobler | kerangka (Hari 2) |
 | `encounter/` | Komunitas graf kontak BLE (NetworkX) | kerangka |
 | `response/` | Changepoint (`ruptures`) + Kaplan-Meier/Cox (`lifelines`) | kerangka (Hari 3) |
 | `anomaly/` | Aturan kewajaran + Isolation Forest | kerangka |
-| `server.py` | gRPC `gfc.v1.Ml` via Unix socket | `Health` saja |
+| `server.py` | gRPC `gfc.v1.Ml` via Unix socket | `Health` & `ForecastBattery` aktif |
 
 ## Perintah
 

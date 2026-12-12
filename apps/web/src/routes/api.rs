@@ -74,4 +74,12 @@ pub fn routes(route: &mut Router) {
         .post("/v1/gfc/revocations/publish", gfc::publish_revocation)
         .middleware(LimitBody::bytes(MAX_JSON_BYTES))
         .middleware(Throttle::per_minute(30).bucket("admin"));
+    route
+        .get("/v1/gfc/ml/health", gfc::ml_health)
+        .middleware(Throttle::per_minute(60).bucket("ml"));
+    // Up to 512 history points (checked in the handler) stay well under 64 KB.
+    route
+        .post("/v1/gfc/battery/forecast", gfc::forecast_battery)
+        .middleware(LimitBody::bytes(MAX_JSON_BYTES))
+        .middleware(Throttle::per_minute(60).bucket("ml"));
 }

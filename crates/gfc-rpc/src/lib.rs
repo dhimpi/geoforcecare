@@ -19,10 +19,39 @@ pub mod pb {
     tonic::include_proto!("gfc.v1");
 }
 
+pub use pb::DutyMode;
 pub use pb::ml_client::MlClient;
 
 /// Socket bawaan, sama dengan `GFC_ML_SOCKET` di `.env.example`.
 pub const DEFAULT_SOCKET: &str = "/tmp/gfc-ml.sock";
+
+/// Parses a GFC mesh duty mode name (`Camp`, `Trek`, `Burst`, `Siaga`,
+/// `Cadangan`, `Gateway`) case-insensitively.
+#[must_use]
+pub fn parse_duty_mode(raw: &str) -> Option<DutyMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "camp" => Some(DutyMode::Camp),
+        "trek" => Some(DutyMode::Trek),
+        "burst" => Some(DutyMode::Burst),
+        "siaga" => Some(DutyMode::Siaga),
+        "cadangan" => Some(DutyMode::Cadangan),
+        "gateway" => Some(DutyMode::Gateway),
+        _ => None,
+    }
+}
+
+/// Converts a raw proto `duty_mode` integer into its canonical label if valid.
+#[must_use]
+pub fn duty_mode_name(code: i32) -> Option<&'static str> {
+    match DutyMode::try_from(code).ok()? {
+        DutyMode::Camp => Some("Camp"),
+        DutyMode::Trek => Some("Trek"),
+        DutyMode::Burst => Some("Burst"),
+        DutyMode::Siaga => Some("Siaga"),
+        DutyMode::Cadangan => Some("Cadangan"),
+        DutyMode::Gateway => Some("Gateway"),
+    }
+}
 
 /// Path socket dari `GFC_ML_SOCKET`, atau [`DEFAULT_SOCKET`].
 #[must_use]
@@ -57,14 +86,49 @@ mod tests {
             history: vec![pb::BatteryPoint {
                 t_unix: 1_796_860_800,
                 level_pct: 87.5,
-                duty_mode: 1,
+                duty_mode: DutyMode::Trek as i32,
+                temp_c: Some(14.5),
+                rssi_dbm: Some(-72.0),
             }],
-            planned_duty_modes: vec![1, 1, 0],
+            planned_duty_modes: vec![
+                DutyMode::Trek as i32,
+                DutyMode::Trek as i32,
+                DutyMode::Camp as i32,
+            ],
             horizon_minutes: 180,
         };
         let bytes = req.encode_to_vec();
         assert_eq!(pb::BatteryRequest::decode(bytes.as_slice()).unwrap(), req);
+
+        let forecast = pb::BatteryForecast {
+            p10: vec![80.0, 75.0],
+            p50: vec![82.0, 78.0],
+            p90: vec![84.0, 81.0],
+            empty_eta_unix_p50: 0,
+            model: "rafiqalhaa/chronos2-battery-mesh".into(),
+            step_minutes: 15,
+            empty_eta_unix_p10: None,
+            empty_eta_unix_p90: None,
+        };
+        let fbytes = forecast.encode_to_vec();
+        assert_eq!(
+            pb::BatteryForecast::decode(fbytes.as_slice()).unwrap(),
+            forecast
+        );
         assert_eq!(pb::HealthResponse::default().status, "");
+    }
+
+    #[test]
+    fn duty_mode_helpers_cover_all_modes() {
+        assert_eq!(parse_duty_mode("Camp"), Some(DutyMode::Camp));
+        assert_eq!(parse_duty_mode(" trek "), Some(DutyMode::Trek));
+        assert_eq!(parse_duty_mode("BURST"), Some(DutyMode::Burst));
+        assert_eq!(parse_duty_mode("Siaga"), Some(DutyMode::Siaga));
+        assert_eq!(parse_duty_mode("Cadangan"), Some(DutyMode::Cadangan));
+        assert_eq!(parse_duty_mode("Gateway"), Some(DutyMode::Gateway));
+        assert_eq!(parse_duty_mode("unknown"), None);
+        assert_eq!(duty_mode_name(4), Some("Cadangan"));
+        assert_eq!(duty_mode_name(99), None);
     }
 
     #[tokio::test]
