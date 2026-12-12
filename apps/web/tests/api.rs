@@ -700,3 +700,83 @@ async fn krb_resident_activates_without_trip_and_syncs_ews(app: Application) {
         "resident relay receives a 32-byte Merkle root: {receipt}"
     );
 }
+
+#[laravel::test]
+async fn battery_forecast_loads_observations_and_isolates_modes(app: Application) {
+    register_trip(&app, TRIP_ID, Some("LIVE")).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    let cert = activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;
+    let raw = build_record(TRIP_ID, now_secs());
+    ingest_bundle(&app, &cert, &relay, 1, &raw).await;
+
+    let health = app.get("/api/v1/gfc/ml/health").await;
+    health.assert_status(200);
+    let health_json = health.json();
+    assert_eq!(health_json["ok"], json!(true), "{health_json}");
+
+    // SIMULASI query must never read LIVE observations.
+    app.post("/api/v1/gfc/battery/forecast")
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "SIMULASI",
+            "planned_duty_mode_names": ["Cadangan"],
+            "horizon_minutes": 720,
+        }))
+        .await
+        .assert_status(404);
+
+    // Invalid request (missing both history and trip_id, or bad duty mode) -> 400.
+    app.post("/api/v1/gfc/battery/forecast")
+        .json(json!({ "mode": "SIMULASI" }))
+        .await
+        .assert_status(400);
+    app.post("/api/v1/gfc/battery/forecast")
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "LIVE",
+            "planned_duty_modes": [99],
+        }))
+        .await
+        .assert_status(400);
+
+    let cadangan = app
+        .post("/api/v1/gfc/battery/forecast")
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "LIVE",
+            "planned_duty_mode_names": ["Cadangan"],
+            "horizon_minutes": 720,
+        }))
+        .await;
+    cadangan.assert_status(200);
+    let cadangan_json = cadangan.json();
+    assert_eq!(cadangan_json["ok"], json!(true), "{cadangan_json}");
+    assert_eq!(cadangan_json["mode"], json!("LIVE"), "{cadangan_json}");
+    assert_eq!(cadangan_json["forecast"]["step_minutes"], json!(15), "{cadangan_json}");
+    let cadangan_end = cadangan_json["forecast"]["p50"]
+        .as_array()
+        .and_then(|arr| arr.last())
+        .and_then(Value::as_f64)
+        .expect("cadangan p50 curve");
+
+    let burst = app
+        .post("/api/v1/gfc/battery/forecast")
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "LIVE",
+            "planned_duty_mode_names": ["Burst"],
+            "horizon_minutes": 720,
+        }))
+        .await;
+    burst.assert_status(200);
+    let burst_json = burst.json();
+    let burst_end = burst_json["forecast"]["p50"]
+        .as_array()
+        .and_then(|arr| arr.last())
+        .and_then(Value::as_f64)
+        .expect("burst p50 curve");
+    assert!(
+        cadangan_end > burst_end,
+        "Cadangan ({cadangan_end}) should preserve more battery than Burst ({burst_end})"
+    );
+}

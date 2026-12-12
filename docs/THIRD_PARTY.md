@@ -70,7 +70,8 @@ repositori sumbernya saat `just audit` Hari 4. Transitif lengkap ada di `ml/uv.l
 
 | Model | ID resmi | Lisensi | Status |
 |---|---|---|---|
-| Chronos-2 (119,5 juta parameter) | `amazon/chronos-2` (Hugging Face) | Apache-2.0 (diverifikasi dari kartu model resmi, 2026-12-09) | dipakai Hari 2 untuk prakiraan baterai |
+| Chronos-2 (119,5 juta parameter) | `amazon/chronos-2` (Hugging Face) | Apache-2.0 (diverifikasi dari kartu model resmi, 2026-12-09) | base model untuk prakiraan baterai |
+| Chronos-2 Battery Mesh (119,5 juta parameter) | `rafiqalhaa/chronos2-battery-mesh` (Hugging Face) | Apache-2.0 (fine-tune `amazon/chronos-2`, diverifikasi dari metadata HF & kartu model, 2026-12-12) | dipakai di `ml/src/gfc_ml/battery/` untuk prakiraan baterai (`ForecastBattery`) |
 | TabPFN | — | bobot V2 Apache-2.0 + atribusi; versi terbaru non-komersial | **Fase 2, tidak dipasang** (wajib pin V2 bila dipakai) |
 | Prithvi-EO-2.0 / TerraMind | — | Apache-2.0 | **Fase 2, tidak dipasang** |
 

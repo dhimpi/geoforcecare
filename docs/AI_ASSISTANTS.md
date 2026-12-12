@@ -161,6 +161,19 @@ migrations found"; gitleaks seluruh riwayat **46 commit, tidak ada temuan**. Ses
 menambahkan dua test HTTP baru (`alerts/verify`, `ews/reassemble`) sehingga `apps/web` menjadi
 **40 lulus** setelah perubahan checklist pra-merge.
 
+### 2026-12-12 — integrasi model Chronos-2 baterai (`rafiqalhaa/chronos2-battery-mesh`)
+
+Instruksi tim: mengintegrasikan model *fine-tuned* `rafiqalhaa/chronos2-battery-mesh` ke kontrak
+gRPC, layanan ML Python, dan backend `apps/web`, lalu menyinkronkan ke atas `dhimpi/trust-ledger-web`
+(`c8b57fe`).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `proto/gfc/v1/ml.proto`, `crates/gfc-rpc` | Tambah `enum DutyMode`, `temp_c`/`rssi_dbm` pada `BatteryPoint`, `step_minutes` & `empty_eta_unix_p10`/`p90` pada `BatteryForecast`, serta `parse_duty_mode` & `duty_mode_name` | [ISI] |
+| `ml/src/gfc_ml/battery/`, `server.py` | Implementasi `BatteryForecaster` (`rafiqalhaa/chronos2-battery-mesh`, CPU `float32`, resampling 15 menit, perhitungan TTE 5%), RPC `ForecastBattery`, dan unit/cache test di `ml/tests/test_battery.py` & `test_server.py` | [ISI] |
+| `apps/web` | Tambah `config/ml.rs` (`MlGateway`), `ml_battery.rs` (`gfc-rpc` + fallback aturan linier deterministik), `load_trip_battery_history` terisolasi per mode, endpoint `/v1/gfc/ml/health` & `/v1/gfc/battery/forecast`, serta test di `tests/api.rs` | [ISI] |
+| Dokumen | `docs/THIRD_PARTY.md`, `ml/README.md`, `docs/ARCHITECTURE.md`, `docs/contracts/api.md`, `apps/web/.env.example` | [ISI] |
+
 ## Aturan tim untuk penggunaan berikutnya
 
 1. Catat setiap sesi baru di "Log penggunaan" (tanggal, bagian, ringkasan).
