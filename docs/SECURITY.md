@@ -12,8 +12,24 @@ maupun uji penetrasi ke sana).
 | B. Akar kepercayaan | Kunci akar Ed25519 (file di luar repo, 0600; produksi: HSM + threshold 3-dari-5), kunci wilayah, kredensial perangkat ECDSA P-256 di Android Keystore, daftar pencabutan bernomor urut, log transparansi berantai hash | `crates/gfc-trust` |
 | C. Transport & API | TLS 1.3 (`rustls`), autentikasi tanda tangan perangkat, unggahan idempoten (ID deterministik), tanda terima Merkle, rate limit per perangkat & IP, batas body (256 KB untuk bundel), validasi semua input, RBAC, 2FA admin | `apps/web`, `crates/gfc-ledger` |
 | D. Peringatan | `SignedAlert` Ed25519 atas encoding kanonik + TTL; teks resmi verbatim; ponsel menolak yang tidak valid/kedaluwarsa | `crates/gfc-trust`, `android/` |
-| E. Privasi | NIK tidak masuk ledger (hanya `booking_token`); enkripsi saat tersimpan; retensi terbatas (data perjalanan dihapus setelah periode retensi, sisakan agregat anonim); persetujuan saat booking; log akses; rencana DPIA | seluruh sistem |
+| E. Privasi | Kepatuhan **UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP)**: NIK tidak masuk ledger (hanya `booking_token`); minimisasi data (lihat §1.1); enkripsi saat tersimpan; retensi terbatas (data perjalanan dihapus setelah periode retensi, sisakan agregat anonim); persetujuan saat booking; log akses; rencana DPIA | seluruh sistem |
 | F. Kepatuhan lomba | Lihat `docs/COMPLIANCE.md` | — |
+
+### 1.1 UU PDP — minimisasi dan pembatasan tujuan
+
+GFC memproses data lokasi pendaki untuk keperluan kehadiran dan keselamatan (tujuan terbatas),
+bukan untuk profil komersial. Sesuai asas minimisasi data UU PDP:
+
+- **Identitas sensitif tidak disimpan.** NIK, nama lengkap, kontak, dan atribut identitas langsung
+  pendaki **tidak** ditulis ke `presence_observations`, `presence_current`, fragmen EWS
+  (`alert_fragments`), maupun `transparency_log`. Ledger hanya memuat `trip_id` pseudonim,
+  `booking_token`, beacon terenkripsi, dan koordinat penerimaan relay.
+- **Fragmen EWS bukan wadah data pribadi.** Payload EWS 77 byte hanya memuat header peringatan
+  (versi, mode, kode gunung, `alert_ref`) dan tanda tangan Ed25519 — tidak ada identitas pendaki.
+- **Log transparansi berisi bukti teknis.** `transparency_log` mencatat hash entri, ID teknis, dan
+  metadata peristiwa; bukan data pribadi pendaki.
+- **Retensi dan akses.** Data perjalanan dihapus setelah periode retensi; yang tersisa hanya agregat
+  anonim. Akses ke data lokasi dibatasi (RBAC + log akses) dan dicatat untuk audit.
 
 ## 2. Threat model
 

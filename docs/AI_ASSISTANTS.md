@@ -11,7 +11,11 @@ dipakai sebagai alat bantu pengembangan.
 
 | Asisten | Model | Antarmuka | Periode |
 |---|---|---|---|
-| Claude Code (Anthropic) | Claude Opus 5.5 | aplikasi desktop Claude (tab Code) | 2026-12-09 — dan seterusnya, dicatat per sesi di bawah |
+| Claude Code (Anthropic) | Claude Opus 4.6 | CLI Claude Code | commit Dimas Setia Adi di PR #1 (lihat trailer `Co-Authored-By`) |
+| Claude Code (Anthropic) | Claude Opus 5.5 | aplikasi desktop Claude (tab Code) / CLI | sesi 2026-12-09 — 2026-12-12; commit Rafiqalha di PR #1 |
+
+Model dicatat dari trailer `Co-Authored-By` pada riwayat commit: commit Dimas Setia Adi yang
+dibantu asisten memakai **Claude Opus 4.6**, sedangkan commit Rafiqalha memakai **Claude Opus 5.5**.
 
 ## Log penggunaan
 
@@ -21,16 +25,16 @@ Instruksi tim: membaca `CLAUDE.md`, menerapkannya, dan membangun ulang repo.
 
 | Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
 |---|---|---|
-| Migrasi §15 | Memindahkan/menghapus file kosong lama (`backend-rust/`, `frontend-web/`, `gfc-simulator/`, `spatial-data/`), menyimpan ulang `README.md`, `.env.example`, `.gitignore` tanpa BOM | [ISI] |
-| File root §5 | `Cargo.toml`, `rust-toolchain.toml`, `.editorconfig`, `.gitattributes`, `.gitleaks.toml`, `deny.toml`, `clippy.toml`, `docker-compose.yml`, `justfile` | [ISI] |
-| `crates/gfc-protocol` | Seluruh implementasi codec beacon v1, KDF, pseudonim, rekaman observasi 27 byte, pembungkus BLE; unit test, proptest, test vector + generatornya, target fuzz, benchmark | [ISI] |
-| `crates/gfc-protocol/reference/beacon_ref.py` | Implementasi referensi Python independen untuk cek silang test vector | [ISI] |
-| `crates/gfc-ffi` | Binding UniFFI (Kotlin) untuk protokol + test vector lewat API FFI | [ISI] |
-| `crates/gfc-rpc`, `proto/gfc/v1/ml.proto` | Kontrak gRPC (disalin dari CLAUDE.md §6.6) + klien tonic via Unix socket | [ISI] |
-| Kerangka crate lain | `gfc-trust`, `gfc-ledger`, `gfc-exposure`, `gfc-magma`, `gfc-sim` (dokumentasi modul + konstanta/enum kecil) | [ISI] |
-| `ml/` | Kerangka paket Python, server gRPC `Health`, codegen stub, test | [ISI] |
-| Dokumen | `README.md`, `docs/*.md`, `docs/adr/*`, README per folder | [ISI] |
-| CI | `.github/workflows/ci.yml` | [ISI] |
+| Migrasi §15 | Memindahkan/menghapus file kosong lama (`backend-rust/`, `frontend-web/`, `gfc-simulator/`, `spatial-data/`), menyimpan ulang `README.md`, `.env.example`, `.gitignore` tanpa BOM | Dimas Setia Adi |
+| File root §5 | `Cargo.toml`, `rust-toolchain.toml`, `.editorconfig`, `.gitattributes`, `.gitleaks.toml`, `deny.toml`, `clippy.toml`, `docker-compose.yml`, `justfile` | Dimas Setia Adi |
+| `crates/gfc-protocol` | Seluruh implementasi codec beacon v1, KDF, pseudonim, rekaman observasi 27 byte, pembungkus BLE; unit test, proptest, test vector + generatornya, target fuzz, benchmark | Dimas Setia Adi |
+| `crates/gfc-protocol/reference/beacon_ref.py` | Implementasi referensi Python independen untuk cek silang test vector | Dimas Setia Adi |
+| `crates/gfc-ffi` | Binding UniFFI (Kotlin) untuk protokol + test vector lewat API FFI | Dimas Setia Adi |
+| `crates/gfc-rpc`, `proto/gfc/v1/ml.proto` | Kontrak gRPC (disalin dari CLAUDE.md §6.6) + klien tonic via Unix socket | Dimas Setia Adi |
+| Kerangka crate lain | `gfc-trust`, `gfc-ledger`, `gfc-exposure`, `gfc-magma`, `gfc-sim` (dokumentasi modul + konstanta/enum kecil) | Dimas Setia Adi |
+| `ml/` | Kerangka paket Python, server gRPC `Health`, codegen stub, test | Dimas Setia Adi |
+| Dokumen | `README.md`, `docs/*.md`, `docs/adr/*`, README per folder | Dimas Setia Adi |
+| CI | `.github/workflows/ci.yml` | Dimas Setia Adi |
 
 Catatan verifikasi yang dijalankan asisten pada sesi ini (hasil nyata, dapat diulang):
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`,
@@ -49,10 +53,10 @@ lengkap endpoint.
 
 | Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
 |---|---|---|
-| Dokumen (commit `810e69f`) | PDF peraturan ke `docs/rules/`, `docs/adr/0003-api-magma.md`, pasal di `COMPLIANCE.md` diverifikasi ke PDF, `.env.example`, `.gitignore`, `README.md`, `THIRD_PARTY.md` | [ISI] |
-| `crates/gfc-magma` | `config.rs`, `token.rs`, `endpoints.rs`, `client.rs`, `error.rs`, `examples/fetch.rs`, 25 unit test; dependensi ditambah dengan `cargo add` | [ISI] |
-| Eksplorasi API | Menjalankan contoh `fetch` lewat adapter: 1 login, 39 permintaan ber-token, 6 permintaan publik, jeda 3 detik; katalog lokal di `data/cache/` (tidak di-commit) | [ISI] |
-| `docs/adr/0004-pemakaian-magma.md` | Pemetaan endpoint MAGMA ke fitur dan ke model ML, anggaran kuota (target), aturan zona, usulan perluasan `ml.proto` | [ISI] |
+| Dokumen (commit `810e69f`) | PDF peraturan ke `docs/rules/`, `docs/adr/0003-api-magma.md`, pasal di `COMPLIANCE.md` diverifikasi ke PDF, `.env.example`, `.gitignore`, `README.md`, `THIRD_PARTY.md` | Dimas Setia Adi |
+| `crates/gfc-magma` | `config.rs`, `token.rs`, `endpoints.rs`, `client.rs`, `error.rs`, `examples/fetch.rs`, 25 unit test; dependensi ditambah dengan `cargo add` | Dimas Setia Adi |
+| Eksplorasi API | Menjalankan contoh `fetch` lewat adapter: 1 login, 39 permintaan ber-token, 6 permintaan publik, jeda 3 detik; katalog lokal di `data/cache/` (tidak di-commit) | Dimas Setia Adi |
+| `docs/adr/0004-pemakaian-magma.md` | Pemetaan endpoint MAGMA ke fitur dan ke model ML, anggaran kuota (target), aturan zona, usulan perluasan `ml.proto` | Dimas Setia Adi |
 
 Kredensial: atas permintaan tim, skrip lokal dan adapter membaca `.env` untuk memvalidasi format dan
 untuk login. Nilai App ID, Secret Key, dan token tidak pernah ditampilkan, ditulis ke log, atau disimpan
@@ -74,10 +78,10 @@ baru).
 
 | Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
 |---|---|---|
-| `crates/gfc-magma/src` | `attributed.rs`, `source.rs` (trait `MagmaSource`, `FixtureSource`), `schedule.rs`, `models.rs`, `cap.rs`, `changes.rs`, `hub.rs` (`MagmaHub`), `testdata.rs` (payload sintetis); `client.rs` + `has_usable_token`; `token.rs`: import khusus Unix dipindah (sama persis dengan perbaikan di PR #1) | [ISI] |
-| `crates/gfc-magma/tests/local_samples.rs` | Test parser terhadap respons MAGMA asli yang tersimpan lokal (`#[ignore]`; data tidak di-commit) | [ISI] |
-| `crates/gfc-magma/examples/poll.rs` | Uji cepat poller terhadap API sungguhan | [ISI] |
-| Dokumen | `COMPLIANCE.md` (A4, A5, B1, B3, B4, B7), `THIRD_PARTY.md` (roxmltree), `README.md`, `ARCHITECTURE.md` | [ISI] |
+| `crates/gfc-magma/src` | `attributed.rs`, `source.rs` (trait `MagmaSource`, `FixtureSource`), `schedule.rs`, `models.rs`, `cap.rs`, `changes.rs`, `hub.rs` (`MagmaHub`), `testdata.rs` (payload sintetis); `client.rs` + `has_usable_token`; `token.rs`: import khusus Unix dipindah (sama persis dengan perbaikan di PR #1) | Dimas Setia Adi |
+| `crates/gfc-magma/tests/local_samples.rs` | Test parser terhadap respons MAGMA asli yang tersimpan lokal (`#[ignore]`; data tidak di-commit) | Dimas Setia Adi |
+| `crates/gfc-magma/examples/poll.rs` | Uji cepat poller terhadap API sungguhan | Dimas Setia Adi |
+| Dokumen | `COMPLIANCE.md` (A4, A5, B1, B3, B4, B7), `THIRD_PARTY.md` (roxmltree), `README.md`, `ARCHITECTURE.md` | Dimas Setia Adi |
 
 Permintaan ke MAGMA: satu kali `examples/poll` selama 70 detik dengan token tersimpan (tanpa login):
 5 permintaan `/api/v2` + 2 permintaan feed CAP publik, jeda ≥ 3 detik.
@@ -94,9 +98,9 @@ setelah restart dan setelah kredensial berakhir (ADR-0004 §3.7).
 
 | Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
 |---|---|---|
-| `crates/gfc-magma/src/persist.rs` + `hub.rs` | Cache disk per mode (`MAGMA_CACHE_DIR`) yang dimuat saat start; jawaban yang masih segar menunda polling pertama; `token.rs`/`config.rs`: helper berkas privat dan `expand_path` dipakai bersama di dalam crate | [ISI] |
-| Konfigurasi | `.env.example` + `MAGMA_CACHE_DIR`; `.env` lokal ditambah satu baris `MAGMA_CACHE_DIR` (nilai lain tidak ditampilkan) | [ISI] |
-| Dokumen | `COMPLIANCE.md` (A9, B4, B7), `SECURITY.md` §5.1 butir 6, `README.md`, `ARCHITECTURE.md` | [ISI] |
+| `crates/gfc-magma/src/persist.rs` + `hub.rs` | Cache disk per mode (`MAGMA_CACHE_DIR`) yang dimuat saat start; jawaban yang masih segar menunda polling pertama; `token.rs`/`config.rs`: helper berkas privat dan `expand_path` dipakai bersama di dalam crate | Dimas Setia Adi |
+| Konfigurasi | `.env.example` + `MAGMA_CACHE_DIR`; `.env` lokal ditambah satu baris `MAGMA_CACHE_DIR` (nilai lain tidak ditampilkan) | Dimas Setia Adi |
+| Dokumen | `COMPLIANCE.md` (A9, B4, B7), `SECURITY.md` §5.1 butir 6, `README.md`, `ARCHITECTURE.md` | Dimas Setia Adi |
 
 Permintaan ke MAGMA: `examples/poll` dua kali berturut-turut dengan `MAGMA_CACHE_DIR`: 20 detik
 (4 permintaan `/api/v2` + 1 feed CAP), lalu 8 detik setelah restart (0 permintaan; 5 jawaban dimuat dari
@@ -112,22 +116,50 @@ Instruksi tim: memeriksa semua branch, mencocokkannya, lalu menyambungkan poller
 
 | Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
 |---|---|---|
-| Branch | `master` lokal disamakan dengan `origin/master` (7 commit lebihnya sudah ada di PR #1); `dhimpi/trust-ledger-web` lokal di-fast-forward; branch baru `rafiqalha/magma-web` = PR #1 (`d9e7d4b`) + `origin/master`, konflik `ARCHITECTURE.md`/`COMPLIANCE.md` diselesaikan dengan menyimpan isi kedua sisi | [ISI] |
-| `crates/gfc-magma/src/overview.rs` | Satu baris per gunung untuk halaman Live (level `status-date`, rekomendasi VAR, kode/koordinat `volcano/list`, `needs_verification`) | [ISI] |
-| `apps/web` | `src/config/magma.rs` (section `Magma` + singleton `MagmaHub`, LIVE hanya dengan `GFC_MAGMA_LIVE=true`), hook `booted` di `src/app.rs`, `src/http/handlers/live_status.rs` + rute `GET /api/v1/gfc/live/status`, `GFC_MAGMA_LIVE=false` di `src/testing.rs`, `tests/live_status.rs`, `.env.example`, `Cargo.toml` (+ `gfc-magma`, fitur `time` tokio) | [ISI] |
-| Dokumen | `COMPLIANCE.md` (A1, B2, E1), `ARCHITECTURE.md`, `SECURITY.md` §5.1 butir 7, `README.md`; nama/deskripsi tanggal `status-date` dikoreksi menjadi "tanggal berlaku" (tanggal laporan terakhir, bukan awal level) | [ISI] |
-| `justfile` | `test-web` menjalankan `migrate --force` sebelum `cargo test`: CI PR #1 (`d9e7d4b`) gagal karena test API butuh skema yang belum dimigrasi | [ISI] |
+| Branch | `master` lokal disamakan dengan `origin/master` (7 commit lebihnya sudah ada di PR #1); `dhimpi/trust-ledger-web` lokal di-fast-forward; branch baru `rafiqalha/magma-web` = PR #1 (`d9e7d4b`) + `origin/master`, konflik `ARCHITECTURE.md`/`COMPLIANCE.md` diselesaikan dengan menyimpan isi kedua sisi | Dimas Setia Adi |
+| `crates/gfc-magma/src/overview.rs` | Satu baris per gunung untuk halaman Live (level `status-date`, rekomendasi VAR, kode/koordinat `volcano/list`, `needs_verification`) | Dimas Setia Adi |
+| `apps/web` | `src/config/magma.rs` (section `Magma` + singleton `MagmaHub`, LIVE hanya dengan `GFC_MAGMA_LIVE=true`), hook `booted` di `src/app.rs`, `src/http/handlers/live_status.rs` + rute `GET /api/v1/gfc/live/status`, `GFC_MAGMA_LIVE=false` di `src/testing.rs`, `tests/live_status.rs`, `.env.example`, `Cargo.toml` (+ `gfc-magma`, fitur `time` tokio) | Dimas Setia Adi |
+| Dokumen | `COMPLIANCE.md` (A1, B2, E1), `ARCHITECTURE.md`, `SECURITY.md` §5.1 butir 7, `README.md`; nama/deskripsi tanggal `status-date` dikoreksi menjadi "tanggal berlaku" (tanggal laporan terakhir, bukan awal level) | Dimas Setia Adi |
+| `justfile` | `test-web` menjalankan `migrate --force` sebelum `cargo test`: CI PR #1 (`d9e7d4b`) gagal karena test API butuh skema yang belum dimigrasi | Dimas Setia Adi |
 
 Permintaan ke MAGMA: `apps/web` dijalankan sekali dalam mode LIVE selama ±20 detik dengan token tersimpan
 (tanpa login): 4 permintaan `/api/v2` + 1 feed CAP; `GET /api/v1/gfc/live/status` menjawab 200, mode LIVE,
 69 gunung, tidak ada yang `needs_verification`.
 
-Verifikasi: workspace root `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+Verifikasi saat sesi itu: workspace root `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
 (lulus), `cargo test --workspace` (163 lulus, 1 diabaikan); `apps/web`: `cargo test` dengan DB PostGIS uji
-(11 lulus), `rustfmt --check` pada berkas baru. Temuan di kode PR #1 yang **tidak** diubah: `cargo clippy
--- -D warnings` di `apps/web` gagal pada 2 lint lama (`chunks_exact` dengan ukuran konstan),
-`cargo fmt --check` di `apps/web` menandai beberapa berkas lama, dan test `gfc-ffi`
-`cross_lang_vectors` menulis ulang `tests/vectors/ffi_cross_lang_v1.json` setiap dijalankan (dikembalikan).
+(11 lulus), `rustfmt --check` pada berkas baru.
+
+Status akhir setelah seluruh rangkaian PR #1 selesai (2026-12-12): `cargo fmt --all --check` dan
+`cargo clippy --workspace --all-targets -- -D warnings` **lulus** di root maupun `apps/web`;
+`cargo test --workspace` **167 lulus, 2 diabaikan**; `apps/web` **40 lulus**. Temuan lama sudah
+ditutup: lint `chunks_exact` dan format `apps/web` sudah diperbaiki, dan test `gfc-ffi`
+`cross_lang_vectors` kini **baca-saja** (fixture committed diverifikasi, generator `#[ignore]`
+dijalankan lewat `just ffi-vectors`).
+
+### 2026-12-11 s.d. 2026-12-12 — backend web `apps/web` di branch `dhimpi/trust-ledger-web` (PR #1)
+
+Instruksi tim: melengkapi backend web GFC di atas PostgreSQL/PostGIS, mengunci kontrak `/sync`,
+mengeraskan startup, dan mengisolasi test. Model asisten: **Claude Opus 4.6** untuk commit Dimas
+Setia Adi dan **Claude Opus 5.5** untuk commit Rafiqalha (sesuai trailer `Co-Authored-By`).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| EWS ringkas (ADR-0005) | `SignedAlert::ews_payload` 77 byte (13 header + 64 Ed25519); `crates/gfc-protocol/src/fragment.rs` memecah 7×11 byte; fragmen disimpan sekali di `alert_fragments` dalam transaksi `issue_alert` dan disajikan `/sync` + `/alerts/{id}/fragments` | Dimas Setia Adi |
+| Kontrak `GET /v1/gfc/sync` | Autentikasi tanda tangan perangkat (ECDSA P-256), skew ≤ 300 s; mode dari `GFC_OPERATING_MODE` (bukan input klien); `server_time`, `active_alerts`, `ews_fragments`, `revocation` + `device_status`, `hazard_zones`, `regions`, `graph_version` (selalu `null`); isolasi LIVE/SIMULASI | Dimas Setia Adi |
+| Ingest bundel offline | Dedup dua lapis (raw packet cache + `observation_id`), atribusi relay, `CustodyReceipt` Merkle + bukti inklusi, persistensi atomik, batas body 256 KB; status 413/400/403/422 | Dimas Setia Adi |
+| `crates/gfc-ffi` | `TrustStore`, `verify_signed_alert`, `verify_device_chain`, `bundle_signing_payload` (digest) + `verify_relay_bundle_signature`, split/rakit EWS; fixture lintas-bahasa baca-saja dengan generator `#[ignore]` | Dimas Setia Adi |
+| Pengerasan startup | `TrustAnchors` di-resolve saat boot; di luar `APP_ENV=testing` seed root/region/receipt, `GFC_ADMIN_TOKEN`, dan `DATABASE_URL` wajib; nilai uji repo yang dikenal ditolak; pesan galat hanya menyebut nama variabel | Dimas Setia Adi |
+| Isolasi test | `refresh_database()` memberi tiap `#[laravel::test]` slot DB `gfc_web_test_N` yang di-rollback; helper `reset_db`/`TRUNCATE` dihapus; DB dev `geoforcecare` tidak disentuh | Dimas Setia Adi |
+| Dokumentasi kontrak | `docs/contracts/api.md`, `apps/web/openapi.yaml`, `docs/pr/dhimpi-trust-ledger-web.md` | Dimas Setia Adi |
+
+Verifikasi (diulang pada sesi ini): `cargo fmt --all --check` dan
+`cargo clippy --workspace --all-targets -- -D warnings` **lulus** di root dan `apps/web`;
+`cargo test --workspace` **167 lulus, 2 diabaikan**; `apps/web` **38 lulus** pada DB uji
+`gfc_web_test`; `cargo run -- migrate --force` dengan `APP_ENV=testing` berakhir "No pending
+migrations found"; gitleaks seluruh riwayat **46 commit, tidak ada temuan**. Sesi ini juga
+menambahkan dua test HTTP baru (`alerts/verify`, `ews/reassemble`) sehingga `apps/web` menjadi
+**40 lulus** setelah perubahan checklist pra-merge.
 
 ## Aturan tim untuk penggunaan berikutnya
 

@@ -298,6 +298,120 @@ async fn issued_alerts_persist_and_serve_ews_fragments(app: Application) {
 }
 
 #[laravel::test]
+async fn alert_verify_accepts_valid_signature_and_rejects_tampering(app: Application) {
+    let issued = issue_alert(&app, "alert-verify-1", "LIVE").await;
+    let signed_alert_json = issued["signed_alert_json"]
+        .as_str()
+        .expect("signed_alert_json")
+        .to_owned();
+    let signer_key: Vec<u8> = issued["signer_public_key"]
+        .as_array()
+        .expect("signer_public_key")
+        .iter()
+        .map(|value| u8::try_from(value.as_u64().expect("byte")).expect("u8"))
+        .collect();
+
+    // The signed alert issued by the server verifies against the authority key.
+    let verified = app
+        .post("/api/v1/gfc/alerts/verify")
+        .json(json!({
+            "signed_alert_json": signed_alert_json.clone(),
+            "signing_public_key": signer_key.clone(),
+            "expected_mode": "LIVE",
+            "now_unix": now_secs(),
+        }))
+        .await;
+    verified.assert_status(200);
+    let verified = verified.json();
+    assert_eq!(verified["ok"], json!(true), "{verified}");
+    assert_eq!(verified["verified"], json!(true), "{verified}");
+    assert_eq!(verified["alert_id"], json!("alert-verify-1"), "{verified}");
+    assert_eq!(verified["level_text"], json!("Level II (Waspada)"), "{verified}");
+
+    // Changing the verbatim level text invalidates the Ed25519 signature.
+    let mut tampered: Value = serde_json::from_str(&signed_alert_json).expect("parse alert");
+    tampered["level_text"] = json!("Level IV (Awas)");
+    let rejected = app
+        .post("/api/v1/gfc/alerts/verify")
+        .json(json!({
+            "signed_alert_json": serde_json::to_string(&tampered).expect("serialize alert"),
+            "signing_public_key": signer_key.clone(),
+            "expected_mode": "LIVE",
+            "now_unix": now_secs(),
+        }))
+        .await;
+    rejected.assert_status(200);
+    let rejected = rejected.json();
+    assert_eq!(rejected["ok"], json!(false), "{rejected}");
+    assert_eq!(rejected["verified"], json!(false), "{rejected}");
+
+    // A structurally invalid body is also refused, not a 500.
+    let malformed = app
+        .post("/api/v1/gfc/alerts/verify")
+        .json(json!({
+            "signed_alert_json": "not json",
+            "expected_mode": "LIVE",
+            "now_unix": now_secs(),
+        }))
+        .await;
+    malformed.assert_status(200);
+    let malformed = malformed.json();
+    assert_eq!(malformed["ok"], json!(false), "{malformed}");
+    assert_eq!(malformed["error"], json!("invalid signed_alert_json"), "{malformed}");
+}
+
+#[laravel::test]
+async fn ews_reassemble_rebuilds_seven_fragments_and_rejects_bad_shapes(app: Application) {
+    let issued = issue_alert(&app, "alert-ews-1", "LIVE").await;
+    let fragments: Vec<Vec<u8>> = issued["ews_fragments"]
+        .as_array()
+        .expect("ews_fragments")
+        .iter()
+        .map(|fragment| unhex(fragment.as_str().expect("fragment hex")))
+        .collect();
+    assert_eq!(fragments.len(), 7, "{issued}");
+    let expected = unhex(issued["ews_payload_hex"].as_str().expect("ews_payload_hex"));
+    assert_eq!(expected.len(), 77, "{issued}");
+
+    // Seven 11-byte fragments reassemble into the exact 77-byte payload.
+    let rebuilt = app
+        .post("/api/v1/gfc/ews/reassemble")
+        .json(json!({ "fragments": fragments.clone() }))
+        .await;
+    rebuilt.assert_status(200);
+    let rebuilt = rebuilt.json();
+    assert_eq!(rebuilt["ok"], json!(true), "{rebuilt}");
+    assert_eq!(rebuilt["payload_len"], json!(77), "{rebuilt}");
+    let payload: Vec<u8> = rebuilt["payload"]
+        .as_array()
+        .expect("payload")
+        .iter()
+        .map(|value| u8::try_from(value.as_u64().expect("byte")).expect("u8"))
+        .collect();
+    assert_eq!(payload, expected, "{rebuilt}");
+
+    // Too few fragments are rejected.
+    let short = app
+        .post("/api/v1/gfc/ews/reassemble")
+        .json(json!({ "fragments": fragments[..6].to_vec() }))
+        .await;
+    short.assert_status(200);
+    let short = short.json();
+    assert_eq!(short["ok"], json!(false), "{short}");
+
+    // A fragment of the wrong length is rejected.
+    let mut broken = fragments.clone();
+    broken[3] = broken[3][..10].to_vec();
+    let broken = app
+        .post("/api/v1/gfc/ews/reassemble")
+        .json(json!({ "fragments": broken }))
+        .await;
+    broken.assert_status(200);
+    let broken = broken.json();
+    assert_eq!(broken["ok"], json!(false), "{broken}");
+}
+
+#[laravel::test]
 async fn admin_routes_require_token_and_keep_audit_chain(app: Application) {
     app.post("/api/v1/gfc/alerts/issue")
         .json(alert_body("alert-no-token", "LIVE"))

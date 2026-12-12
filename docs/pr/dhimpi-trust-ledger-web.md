@@ -54,11 +54,10 @@ sudah ada (`alert_id`, `frag_idx` 0–6, `payload` 11 byte).
   endpoint status LIVE adalah `/live/status` (`MagmaHub`, data apa adanya +
   atribusi); endpoint lama `/live/volcanoes` dihapus agar tidak ada dua sumber.
   `503` bila data belum tersedia, tidak mengarang data.
-- `crates/gfc-ffi/tests/cross_lang_vectors.rs` menulis fixture
-  `tests/vectors/ffi_cross_lang_v1.json` setiap kali dijalankan dengan
-  `P256TestSigner::generate()` acak, sehingga file berubah non-deterministik.
-  Bukan bagian PR ini, tetapi menjalankan `cargo test --workspace` mengotori
-  working tree; perlu dipin ke seed tetap.
+- `crates/gfc-ffi/tests/cross_lang_vectors.rs` kini **baca-saja**: fixture committed
+  `tests/vectors/ffi_cross_lang_v1.json` diverifikasi tanpa ditulis ulang, dan regenerasi
+  dipindah ke generator `#[ignore]` (`just ffi-vectors`). Sebelum `940afcc`, test ini menulis
+  ulang fixture dengan kunci P-256 acak sehingga working tree kotor setiap `cargo test`.
 
 ## Langkah verifikasi
 
@@ -72,3 +71,30 @@ cd apps/web && cargo test        # butuh DATABASE_URL + PGSSLMODE=disable
 
 Test kunci: `apps/web/tests/sync_contract.rs`,
 `apps/web/tests/bundle_offline.rs`, `apps/web/tests/api.rs`.
+
+## Pesan koordinasi ke Rafiqalha (siap salin-tempel)
+
+Halo Rafiq (@Rafiqalha), sebelum PR #1 (`dhimpi/trust-ledger-web` → `master`) di-merge dengan
+**merge commit**, mohon:
+
+1. **Review + approval formal** di PR #1 — GitHub masih mencatat `reviewDecision` kosong.
+2. **Konfirmasi keputusan final teks level verbatim per-gunung** di
+   `GET /api/v1/gfc/live/status`. Saat ini endpoint memakai `status-date` dari MAGMA dan
+   menampilkannya sebagai "tanggal berlaku" (tanggal laporan terakhir, bukan tanggal awal level).
+   Apakah definisi ini dipertahankan untuk demo, atau perlu label/penanganan lain?
+
+Tidak ada perubahan perilaku `gfc-magma` di luar integrasi `/live/status`; perubahan terbaru ada di
+`apps/web` (kontrak `/sync`, ingest offline, fail-fast startup, isolasi test). CI PR #1 hijau pada
+`b77380d`.
+
+## Peringatan pembaruan `.env` lokal (siap salin-tempel)
+
+Setelah PR #1 di-merge, `apps/web` akan **fail-fast saat boot** di luar `APP_ENV=testing` jika masih
+memakai nilai uji bawaan repo. Setiap anggota tim wajib memperbarui `.env` lokal:
+
+- Ganti `GFC_ROOT_SEED`, `GFC_REGION_SEED`, `GFC_RECEIPT_SEED`, dan `GFC_ADMIN_TOKEN` dengan nilai
+  lokal/operator masing-masing; jangan memakai nilai seed/token uji yang tercatat di repo.
+- Untuk test, tetap pakai `APP_ENV=testing` + `DATABASE_URL` ke `gfc_web_test` (`just test-db`),
+  **bukan** DB dev `geoforcecare`.
+- Ingat `cargo run -- migrate --force` juga mem-boot aplikasi, jadi ia menuntut trust anchor yang
+  sama dengan server.
