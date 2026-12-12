@@ -36,7 +36,23 @@ test: test-rust test-web test-ml test-android protocol-xcheck
 test-rust:
     cargo test --workspace
 
-# Test apps/web (butuh `docker compose up -d db` dan DATABASE_URL ke DB khusus test): skema dimigrasi dulu
+# Siapkan DB khusus test `gfc_web_test` + PostGIS (aman diulang). Test apps/web memakai
+# `refresh_database()`, yang membuat slot DB `gfc_web_test_N` per test; role DB karena itu
+# butuh hak CREATEDB. Pada image postgis bawaan `docker compose`, user `gfc` sudah superuser.
+test-db:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    compose="docker compose"
+    exists="$($compose exec -T db psql -U gfc -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='gfc_web_test'")"
+    if [ "$exists" != "1" ]; then
+        $compose exec -T db createdb -U gfc gfc_web_test
+    fi
+    $compose exec -T db psql -U gfc -d gfc_web_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS postgis"
+    # Pastikan role aplikasi boleh membuat slot DB test.
+    $compose exec -T db psql -U gfc -d postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE gfc CREATEDB"
+    echo "gfc_web_test siap (PostGIS + CREATEDB)."
+
+# Test apps/web (butuh `docker compose up -d db` + `just test-db`, lalu DATABASE_URL ke DB test): skema dimigrasi dulu
 test-web:
     if [ -d apps/web ]; then cd apps/web && cargo run -q -- migrate --force && cargo test; else echo "lewati: apps/web belum dibuat"; fi
 

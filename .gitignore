@@ -44,3 +44,5 @@ dist/
 *.sqlite
 *.log
 .DS_Store
+# Artefak lokal Claude Code (plan, memori sesi) — bukan bagian repo
+.claude/

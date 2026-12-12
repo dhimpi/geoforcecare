@@ -1,3 +1,48 @@
+# GeoForceCare — `apps/web`
+
+Kulit HTTP (Laravel for Rust) di atas crate `crates/gfc-*`. Logika inti ada di crate;
+aplikasi ini hanya menyajikan `/api/v1/gfc/*`.
+
+## Menyiapkan database test
+
+Test integrasi memakai PostgreSQL/PostGIS nyata dan **tidak** menyentuh DB dev
+`geoforcecare`. `src/testing.rs` memanggil `refresh_database()`, jadi setiap test
+meminjam slot DB yang sudah dimigrasi (mis. `gfc_web_test_1`) dan me-rollback-nya
+saat selesai. Akibatnya:
+
+- Role DB harus punya **`CREATEDB`** agar bisa membuat slot DB per test.
+- DB test `gfc_web_test` harus ada dan sudah punya ekstensi `postgis`.
+- `.env.testing` **tidak** di-track; arahkan `DATABASE_URL` ke DB test lewat file
+  lokal atau environment proses. CI menyetel `DATABASE_URL` dari workflow.
+
+Cara termudah (memakai layanan `db` di `docker-compose.yml`):
+
+```bash
+docker compose up -d db
+just test-db                                   # membuat gfc_web_test + PostGIS + CREATEDB
+cd apps/web && DATABASE_URL='postgres://gfc:gfc@127.0.0.1:5432/gfc_web_test?sslmode=disable' \
+    cargo run -q -- migrate --force && cargo test
+```
+
+Setara manual:
+
+```bash
+docker compose exec db createdb -U gfc gfc_web_test
+docker compose exec db psql -U gfc -d gfc_web_test -c 'CREATE EXTENSION IF NOT EXISTS postgis'
+docker compose exec db psql -U gfc -d postgres -c 'ALTER ROLE gfc CREATEDB'
+```
+
+`just test-web` menjalankan migrasi lalu seluruh test (butuh `DATABASE_URL` di atas).
+
+## Fail-fast saat start
+
+Di luar `APP_ENV=testing`, server **menolak boot** bila `GFC_ROOT_SEED`,
+`GFC_REGION_SEED`, `GFC_RECEIPT_SEED`, `GFC_ADMIN_TOKEN`, atau `DATABASE_URL`
+kosong. Pesan error hanya menyebut nama variabel, tidak pernah nilainya, dan tidak
+ada fallback ke seed test. Dijaga oleh `tests/startup.rs`.
+
+---
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 ## About Laravel
