@@ -29,9 +29,13 @@ type Props = {
     children: ReactNode;
 };
 
-export default function AppLayout({ title, description, mode = 'LIVE', children }: Props) {
-    const { url } = usePage<SharedProps>();
+export default function AppLayout({ title, description, mode, children }: Props) {
+    const { url, props } = usePage<SharedProps & { mode?: Mode }>();
     const current = url.split('?')[0] ?? url;
+    // Every console page renders the server's operating mode. The page prop wins
+    // when present; otherwise the mode shared by the route is used, never a
+    // hard-coded LIVE.
+    const activeMode: Mode = mode ?? props.mode ?? 'SIMULASI';
 
     return (
         <div className="min-h-screen bg-[#f5f7f6] text-slate-900">
@@ -86,21 +90,21 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                             <div className="min-w-0">
                                 <p className="text-[11px] text-slate-400">
                                     GeoForceCare <span className="px-1">/</span>{' '}
-                                    {mode === 'SIMULASI' ? 'Demonstrasi' : 'Pemantauan'}
+                                    {activeMode === 'SIMULASI' ? 'Demonstrasi' : 'Pemantauan'}
                                 </p>
                                 <h1 className="mt-0.5 truncate text-sm font-bold tracking-tight">{title}</h1>
                             </div>
                         </div>
 
                         <div className="flex items-center gap-2.5">
-                            <ModeBadge mode={mode} />
+                            <ModeBadge mode={activeMode} />
                             <span className="hidden h-8 w-px bg-slate-200 sm:block" />
                             <span className="hidden text-right sm:block">
                                 <span className="block text-[11px] font-semibold text-slate-700">
-                                    {mode === 'SIMULASI' ? 'Skenario sintetis' : 'Posko pemantauan'}
+                                    {activeMode === 'SIMULASI' ? 'Skenario sintetis' : 'Posko pemantauan'}
                                 </span>
                                 <span className="mt-0.5 block text-[10px] text-slate-400">
-                                    {mode === 'SIMULASI'
+                                    {activeMode === 'SIMULASI'
                                         ? 'Tidak membaca data LIVE'
                                         : 'Data resmi ditampilkan apa adanya'}
                                 </span>
@@ -128,7 +132,7 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                         ))}
                     </nav>
 
-                    {mode === 'SIMULASI' && (
+                    {activeMode === 'SIMULASI' && (
                         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[11px] font-semibold text-amber-900 sm:px-6 xl:px-8">
                             Mode SIMULASI — seluruh data pada layar ini sintetis dan tidak pernah dibaca oleh mode LIVE.
                         </div>
@@ -155,7 +159,7 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                 </div>
             </div>
 
-            {mode === 'SIMULASI' && <ModeWatermark />}
+            {activeMode === 'SIMULASI' && <ModeWatermark />}
         </div>
     );
 }
