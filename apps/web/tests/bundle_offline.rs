@@ -380,6 +380,35 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
         "a tampered id must fail the inclusion proof"
     );
 
+    // The receipt is also persisted and matches what the response returned.
+    #[derive(db::FromRow)]
+    struct ReceiptRow {
+        bundle_digest: Vec<u8>,
+        relay_device_id: Vec<u8>,
+        merkle_root: Vec<u8>,
+        signature: Vec<u8>,
+        accepted_count: i32,
+        batch_seq: i64,
+    }
+    let stored = db::query!(
+        "SELECT bundle_digest, relay_device_id, merkle_root, signature, accepted_count, batch_seq \
+         FROM custody_receipts"
+    )
+    .select_one_as::<ReceiptRow>()
+    .await
+    .expect("receipt query")
+    .expect("a receipt row after a successful ingest");
+    assert_eq!(stored.bundle_digest, digest.to_vec(), "bundle digest persisted");
+    assert_eq!(stored.relay_device_id, DEVICE_A.to_vec(), "relay id persisted");
+    assert_eq!(
+        stored.merkle_root,
+        receipt.merkle_root.to_vec(),
+        "Merkle root persisted"
+    );
+    assert_eq!(stored.signature, receipt.signature, "receipt signature persisted");
+    assert_eq!(stored.accepted_count, 5, "accepted count persisted");
+    assert_eq!(stored.batch_seq, 1, "batch sequence persisted");
+
     // --- 6. Atomicity: a failure after persisting rolls back observations and
     // receipts together. ---
     reset_db().await;
@@ -510,4 +539,37 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
     let oversized = vec![0u8; 300_000];
     let (status, _) = post_bundle(&app, &cert_a, &relay_a, 7, &oversized).await;
     assert_eq!(status, 413, "bundles over the 256 KB limit are rejected");
+
+    // --- 9. A revoked trip is rejected per record; nothing is persisted. ---
+    reset_db().await;
+    register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
+    let relay_a = P256TestSigner::generate().expect("p256 key");
+    let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;
+
+    app.post("/api/v1/gfc/revocations/publish")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(json!({
+            "revoked_device_ids": [],
+            "revoked_trip_ids": [hex(&TRIP_ID)],
+        }))
+        .await
+        .assert_status(200);
+
+    let raw = flatten(&build_slots(2));
+    let (status, body) = post_bundle(&app, &cert_a, &relay_a, 1, &raw).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["accepted_count"], json!(0), "{body}");
+    assert_eq!(body["newly_inserted"], json!(0), "{body}");
+    let reasons: Vec<&str> = body["rejected"]
+        .as_array()
+        .expect("rejected array")
+        .iter()
+        .map(|item| item["reason"].as_str().expect("reason"))
+        .collect();
+    assert_eq!(reasons, vec!["revoked", "revoked"], "{body}");
+    assert_eq!(
+        count("presence_observations").await,
+        0,
+        "a revoked trip persists nothing"
+    );
 }
