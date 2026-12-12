@@ -1,7 +1,9 @@
 import { Link, Head, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import Icon, { type IconName } from '../components/Icon';
+import OperatorPanel from '../components/OperatorPanel';
 import ModeWatermark from '../components/ModeWatermark';
 import type { Mode, SharedProps } from '../types';
 
@@ -36,9 +38,19 @@ export default function AppLayout({ title, description, mode, children }: Props)
     // when present; otherwise the mode shared by the route is used, never a
     // hard-coded LIVE.
     const activeMode: Mode = mode ?? props.mode ?? 'SIMULASI';
+    const [operatorUnit, setOperatorUnit] = useState<'BPBD' | 'Basecamp Pendakian'>(() =>
+        typeof window !== 'undefined' && window.localStorage.getItem('gfc_unit') === 'basecamp'
+            ? 'Basecamp Pendakian'
+            : 'BPBD',
+    );
+    const [panelOpen, setPanelOpen] = useState(false);
+
+    useEffect(() => {
+        window.localStorage.setItem('gfc_unit', operatorUnit === 'Basecamp Pendakian' ? 'basecamp' : 'bpbd');
+    }, [operatorUnit]);
 
     return (
-        <div className="min-h-screen bg-[#f5f7f6] text-slate-900">
+        <div className="gfc-dark min-h-screen bg-[#0B1120] text-slate-100">
             <Head title={`${title} | GeoForceCare`} />
             <div className="flex min-h-screen">
                 <aside className="hidden w-[248px] shrink-0 flex-col border-r border-slate-200/80 bg-white lg:flex">
@@ -96,8 +108,28 @@ export default function AppLayout({ title, description, mode, children }: Props)
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center justify-end gap-2.5">
                             <ModeBadge mode={activeMode} />
+                            <label className="flex items-center gap-1.5">
+                                <span className="sr-only">Unit operator</span>
+                                <select
+                                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-bold text-slate-600 outline-none focus:border-emerald-300"
+                                    onChange={(event) =>
+                                        setOperatorUnit(event.target.value as 'BPBD' | 'Basecamp Pendakian')
+                                    }
+                                    value={operatorUnit}
+                                >
+                                    <option value="BPBD">BPBD</option>
+                                    <option value="Basecamp Pendakian">Basecamp Pendakian</option>
+                                </select>
+                            </label>
+                            <button
+                                className="rounded-full bg-emerald-800 px-3 py-1.5 text-[10px] font-bold text-white transition hover:bg-emerald-700"
+                                onClick={() => setPanelOpen(true)}
+                                type="button"
+                            >
+                                Panel Operator
+                            </button>
                             <span className="hidden h-8 w-px bg-slate-200 sm:block" />
                             <span className="hidden text-right sm:block">
                                 <span className="block text-[11px] font-semibold text-slate-700">
@@ -158,6 +190,8 @@ export default function AppLayout({ title, description, mode, children }: Props)
                     </footer>
                 </div>
             </div>
+
+            <OperatorPanel mode={activeMode} onClose={() => setPanelOpen(false)} open={panelOpen} />
 
             {activeMode === 'SIMULASI' && <ModeWatermark />}
         </div>

@@ -66,6 +66,14 @@ daftar izin `deny.toml`, tanpa temuan (cargo-deny belum terpasang lokal; CI menj
 Catatan: metadata wheel `numba`, `ruptures` hanya menyebut "BSD License"; varian pasti dicek ulang di
 repositori sumbernya saat `just audit` Hari 4. Transitif lengkap ada di `ml/uv.lock`.
 
+## Web (npm) - `apps/web/resources/js`
+
+| Paket | Versi | Lisensi | Dipakai untuk |
+|---|---|---|---|
+| qrcode | 1.5.4 | MIT | QR Code aktivasi perangkat di `OperatorPanel` (payload tanpa token/kunci privat) |
+| @types/qrcode | 1.5.6 | MIT | dev, tipe TypeScript untuk `qrcode` |
+| Space Grotesk, Inter, JetBrains Mono (fonts.bunny.net) | - | SIL OFL 1.1 | tipografi dashboard operator; dimuat sebagai stylesheet, tidak dibundel |
+
 ## Model
 
 | Model | ID resmi | Lisensi | Status |
