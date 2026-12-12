@@ -483,7 +483,22 @@ fn parse_cert_device_id(raw: &str) -> Option<[u8; 16]> {
     Some(cert.device_id)
 }
 
+/// Maps a ledger ingest error to the HTTP status the relay should see: oversized
+/// bundles are `413`, malformed record lengths are `400` (client error), and
+/// trust/revocation failures stay `403`.
+fn ledger_error_response(error: gfc_ledger::LedgerError) -> ApiResponse {
+    let status = match error {
+        gfc_ledger::LedgerError::BundleTooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+        gfc_ledger::LedgerError::InvalidPayloadLength { .. } => StatusCode::BAD_REQUEST,
+        _ => StatusCode::FORBIDDEN,
+    };
+    err_json(status, error.to_string())
+}
+
 pub async fn ingest_bundle(anchors: Inject<TrustAnchors>, Json(payload): Json<BundleIngestHttpRequest>) -> ApiResponse {
+    if payload.raw_records.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "bundle contains no observation records");
+    }
     let Some(device_id) = parse_cert_device_id(&payload.relay_cert_json) else {
         return err_json(StatusCode::BAD_REQUEST, "invalid relay_cert_json");
     };
@@ -532,7 +547,7 @@ pub async fn ingest_bundle(anchors: Inject<TrustAnchors>, Json(payload): Json<Bu
         now,
     ) {
         Ok(result) => result,
-        Err(error) => return err_json(StatusCode::FORBIDDEN, error.to_string()),
+        Err(error) => return ledger_error_response(error),
     };
 
     // Derive the bundle's mode from the trips that produced accepted records,
