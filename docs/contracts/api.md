@@ -178,6 +178,30 @@ Keterbatasan yang diketahui: `magma_published_at` pada `alerts/issue` LIVE
 masih diisi admin (u64), karena tanggal MAGMA hanya tersedia sebagai teks dan
 tidak ditafsirkan ulang menjadi timestamp.
 
+## Revokasi, penerbitan ulang alert, dan tabel append-only
+
+- `POST /api/v1/gfc/revocations/publish` menerbitkan daftar **kumulatif**: ID di
+  request digabung dengan semua ID dari daftar terakhir, karena ingest dan `/sync`
+  hanya membaca daftar terbaru. Revokasi tidak pernah dibatalkan oleh daftar yang
+  lebih baru. Penerbit diserialisasi dengan kunci tabel. `seq_no` eksplisit yang
+  lebih kecil dari nomor berikutnya dijawab `409`. Trip dan perangkat yang dicabut
+  juga ditandai di `trips.revoked` dan `devices.revoked_at`, sehingga trip itu
+  tidak bisa mengaktifkan perangkat baru (`403`).
+- `POST /api/v1/gfc/alerts/issue` dengan `alert_id` yang sudah ada dijawab `409`
+  tanpa menulis apa pun: tidak ada entri `AlertSigned` baru, dan `/sync` tetap
+  menyajikan alert yang tersimpan. Alert baru harus memakai `alert_id` baru.
+- `presence_observations`, `transparency_log`, `rejected_observations`,
+  `custody_receipts`, `revocation_lists`, dan `audit_log` menolak `UPDATE` dan
+  `DELETE` lewat trigger (migrasi `2026_12_13_000001`). `REVOKE ... FROM PUBLIC`
+  saja tidak cukup karena aplikasi terhubung sebagai pemilik tabel. Pemilik
+  tabel tetap bisa melepas trigger; role terpisah untuk migrasi dan aplikasi
+  adalah langkah produksi yang belum dibuat.
+- Penolakan rekaman unik per `(bundle_digest, record_index)`: unggahan ulang
+  bundel yang sama tidak menambah penghitung di halaman Audit.
+- Log transparansi: setiap append mengunci tabel sampai transaksi selesai, dan
+  `UNIQUE (prev_hash)` menolak cabang, sehingga dua penulis bersamaan tidak bisa
+  membuat rantai bercabang.
+
 ## `GET /api/v1/gfc/live/status`
 
 Status MAGMA **apa adanya** untuk halaman Live, dibaca dari `MagmaHub` (cache

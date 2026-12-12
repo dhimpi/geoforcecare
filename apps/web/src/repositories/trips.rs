@@ -81,6 +81,16 @@ pub async fn load_trip(trip_id: &[u8; 16]) -> laravel::Result<Option<TripRow>> {
     .await
 }
 
+/// Marks a trip as revoked. Never reset: revocation lists are cumulative, so
+/// nothing un-revokes a trip.
+pub async fn mark_revoked(trip_id: &[u8; 16]) -> laravel::Result<()> {
+    let trip_bytes = trip_id.as_slice();
+    db::query!("UPDATE trips SET revoked = TRUE, updated_at = NOW() WHERE trip_id = {trip_bytes} AND revoked = FALSE")
+        .update()
+        .await?;
+    Ok(())
+}
+
 /// Reports whether a trip exists and has been revoked, so a caller can tell a
 /// missing trip (`None`) from a revoked one (`Some(true)`).
 pub async fn trip_revoked(trip_id: &[u8; 16]) -> laravel::Result<Option<bool>> {
@@ -102,14 +112,16 @@ struct TripRevoked {
     pub revoked: bool,
 }
 
-/// Loads every non-revoked trip. Callers clamp the epoch range before filling a
-/// `TripIndex` so a long-running trip does not explode the precompute table.
+/// Loads every trip, revoked ones included: ingest must still recognise a
+/// revoked trip's beacons so the signed revocation list (cumulative, so it names
+/// every revoked trip) rejects them as `revoked` rather than as unknown. Callers
+/// clamp the epoch range before filling a `TripIndex` so a long-running trip does
+/// not explode the precompute table.
 pub async fn load_trips() -> laravel::Result<Vec<TripRow>> {
     db::query!(
         r#"
         SELECT trip_id, volcano_code, epoch_start, epoch_end, mode, device_key, mountain_id
         FROM trips
-        WHERE revoked = FALSE
         "#
     )
     .select_as::<TripRow>()

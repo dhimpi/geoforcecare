@@ -255,6 +255,13 @@ async fn bad_records_are_rejected_per_record(app: Application) {
         .collect();
     assert_eq!(reasons, vec!["bad_mac", "out_of_window"], "{body}");
     assert_eq!(count("presence_observations").await, 3);
+    assert_eq!(count("rejected_observations").await, 2);
+
+    // A relay re-uploads until it holds a receipt: the same bundle again must not
+    // count its rejections twice on the Audit page.
+    let (status, again) = post_bundle(&app, &cert_a, &relay_a, 1, &raw).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(count("rejected_observations").await, 2);
 }
 
 #[laravel::test]

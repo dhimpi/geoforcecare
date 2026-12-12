@@ -918,15 +918,26 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, hub: Inject<MagmaHub>, r
     });
 
     let outcome = db::transaction(async |_tx| {
-        alerts::insert_alert(&signed).await?;
+        if !alerts::insert_alert(&signed).await? {
+            // The id is taken: keep the stored alert as the only one served and
+            // logged under it, and write nothing.
+            return Ok::<bool, laravel::Error>(false);
+        }
         alerts::insert_fragments(&alert_id, &ews_fragments).await?;
         transparency::append(&event, now).await?;
         audits::insert_audit("admin", "alert.issue", mode_label, Some(&alert_id), audit_details).await?;
-        Ok::<(), laravel::Error>(())
+        Ok(true)
     })
     .await;
-    if let Err(error) = outcome {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    match outcome {
+        Ok(true) => {}
+        Ok(false) => {
+            return err_json(
+                StatusCode::CONFLICT,
+                "alert_id already exists; issue the new alert under a new alert_id",
+            );
+        }
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 
     let active_alert_count =
@@ -1511,30 +1522,45 @@ pub async fn publish_revocation(anchors: Inject<TrustAnchors>, request: Request)
         }
     }
 
-    let current_version = match db::query!("SELECT COALESCE(MAX(version), 0) AS max_version FROM revocation_lists")
-        .scalar::<i64>()
-        .await
-    {
-        Ok(value) => value.unwrap_or(0),
-        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let seq_no = payload
-        .seq_no
-        .unwrap_or_else(|| u64::try_from(current_version).unwrap_or(0).saturating_add(1));
-
+    // Each list is a full snapshot (ingest and /sync read only the latest), so a
+    // new list carries every id the previous one revoked: revocation is never
+    // undone by publishing a list that forgets an id. The table lock keeps two
+    // publishers from both extending the same old list.
     let now = now_secs();
-    let list = match RevocationList::issue(&anchors.root_signer, seq_no, now, device_ids, trip_ids) {
-        Ok(list) => list,
-        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-
-    let event = TransparencyEvent::RevocationPublished {
-        seq_no: list.seq_no,
-        revoked_devices: u32::try_from(list.revoked_device_ids.len()).unwrap_or(u32::MAX),
-        revoked_trips: u32::try_from(list.revoked_trip_ids.len()).unwrap_or(u32::MAX),
-    };
-    let audit_target = format!("revocation:{}", list.seq_no);
+    let requested_seq = payload.seq_no;
     let outcome = db::transaction(async |_tx| {
+        transparency::lock_revocations().await?;
+        let previous = transparency::latest_revocation().await?;
+        let mut all_devices = device_ids.clone();
+        let mut all_trips = trip_ids.clone();
+        let mut next_seq = 1;
+        if let Some(previous) = &previous {
+            all_devices.extend(previous.revoked_device_ids.iter().copied());
+            all_trips.extend(previous.revoked_trip_ids.iter().copied());
+            next_seq = previous.seq_no.saturating_add(1);
+        }
+        let seq_no = match requested_seq {
+            Some(seq_no) if seq_no < next_seq => return Ok::<_, laravel::Error>(Err(next_seq)),
+            Some(seq_no) => seq_no,
+            None => next_seq,
+        };
+        let list = RevocationList::issue(&anchors.root_signer, seq_no, now, all_devices, all_trips)
+            .map_err(|error| laravel::Error::msg(error.to_string()))?;
+
+        // Mirror the list onto the rows activation and ingest consult directly.
+        for device_id in &list.revoked_device_ids {
+            devices::revoke_device(device_id).await?;
+        }
+        for trip_id in &list.revoked_trip_ids {
+            trips::mark_revoked(trip_id).await?;
+        }
+
+        let event = TransparencyEvent::RevocationPublished {
+            seq_no: list.seq_no,
+            revoked_devices: u32::try_from(list.revoked_device_ids.len()).unwrap_or(u32::MAX),
+            revoked_trips: u32::try_from(list.revoked_trip_ids.len()).unwrap_or(u32::MAX),
+        };
+        let audit_target = format!("revocation:{}", list.seq_no);
         transparency::insert_revocation(&list).await?;
         transparency::append(&event, now).await?;
         audits::insert_audit(
@@ -1543,17 +1569,26 @@ pub async fn publish_revocation(anchors: Inject<TrustAnchors>, request: Request)
             "SYSTEM",
             Some(&audit_target),
             json!({
+                "newly_requested_devices": device_ids.len(),
+                "newly_requested_trips": trip_ids.len(),
                 "revoked_devices": list.revoked_device_ids.len(),
                 "revoked_trips": list.revoked_trip_ids.len(),
             }),
         )
         .await?;
-        Ok::<(), laravel::Error>(())
+        Ok(Ok(list))
     })
     .await;
-    if let Err(error) = outcome {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+    let list = match outcome {
+        Ok(Ok(list)) => list,
+        Ok(Err(next_seq)) => {
+            return err_json(
+                StatusCode::CONFLICT,
+                format!("seq_no must be at least {next_seq}, the next revocation list number"),
+            );
+        }
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
 
     ok_json(json!({
         "ok": true,

@@ -69,6 +69,12 @@ async fn count(table: &str) -> i64 {
                 .scalar::<i64>()
                 .await
         }
+        "transparency_log" => {
+            db::query!("SELECT COUNT(*) AS n FROM transparency_log")
+                .scalar::<i64>()
+                .await
+        }
+        "audit_log" => db::query!("SELECT COUNT(*) AS n FROM audit_log").scalar::<i64>().await,
         other => panic!("unknown table {other}"),
     };
     row.expect("count query").unwrap_or(0)
@@ -350,10 +356,114 @@ async fn issued_alerts_persist_and_serve_ews_fragments(app: Application) {
     assert_eq!(header.mode, gfc_trust::alert::AlertMode::Live);
     assert_eq!(&header.volcano_code, b"MAR");
 
-    // Re-issuing the same alert_id keeps exactly the original 7 fragments.
-    issue_alert(&app, "alert-live-1", "LIVE").await;
+    // Re-issuing the same alert_id is refused (409) and writes nothing: no second
+    // AlertSigned entry, and the stored fragments stay byte-for-byte the same.
+    let log_entries = count("transparency_log").await;
+    app.post("/api/v1/gfc/alerts/issue")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(alert_body("alert-live-1", "LIVE"))
+        .await
+        .assert_status(409);
+    assert_eq!(count("transparency_log").await, log_entries);
+    assert_eq!(count("signed_alerts").await, 1);
     let again = app.get("/api/v1/gfc/alerts/alert-live-1/fragments").await.json();
     assert_eq!(again["count"], json!(7), "{again}");
+    assert_eq!(again["ews_alert_ref"], json!(alert_ref_hex), "{again}");
+}
+
+#[laravel::test]
+async fn revocation_lists_are_cumulative_and_mark_rows_revoked(app: Application) {
+    register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
+    let other_trip = [0xCD; 16];
+    register_trip(&app, other_trip, Some("SIMULASI")).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;
+
+    let publish = async |body: Value| {
+        app.post("/api/v1/gfc/revocations/publish")
+            .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+            .json(&body)
+            .await
+    };
+
+    // List #1 revokes the device, list #2 names only the other trip.
+    let first = publish(json!({"revoked_device_ids": [hex(&DEVICE_ID)], "revoked_trip_ids": []})).await;
+    first.assert_status(200);
+    let second = publish(json!({"revoked_device_ids": [], "revoked_trip_ids": [hex(&other_trip)]})).await;
+    second.assert_status(200);
+    let second = second.json();
+    assert_eq!(second["revocation"]["seq_no"], json!(2), "{second}");
+    let devices = second["revocation"]["revoked_device_ids"]
+        .as_array()
+        .expect("device ids");
+    assert_eq!(
+        devices.len(),
+        1,
+        "the device revoked by list #1 stays revoked: {second}"
+    );
+    let trips = second["revocation"]["revoked_trip_ids"].as_array().expect("trip ids");
+    assert_eq!(trips.len(), 1, "{second}");
+
+    // The rows activation reads are marked too, so the revoked trip cannot get
+    // a new device and the revoked device cannot be re-activated.
+    let revoked_trips = db::query!("SELECT COUNT(*) FROM trips WHERE revoked = TRUE")
+        .scalar::<i64>()
+        .await
+        .expect("count")
+        .unwrap_or(0);
+    assert_eq!(revoked_trips, 1);
+    let revoked_devices = db::query!("SELECT COUNT(*) FROM devices WHERE revoked_at IS NOT NULL")
+        .scalar::<i64>()
+        .await
+        .expect("count")
+        .unwrap_or(0);
+    assert_eq!(revoked_devices, 1);
+    let fresh = P256TestSigner::generate().expect("p256 key");
+    let body = json!({
+        "device_id": vec![0xD9u8; 16],
+        "p256_public_key": fresh.public_key_bytes(),
+        "trip_id": other_trip,
+    });
+    app.post("/api/v1/gfc/devices/activate")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(&body)
+        .await
+        .assert_status(403);
+
+    // A stale explicit seq_no is a conflict, not a server error.
+    publish(json!({"seq_no": 1, "revoked_device_ids": [], "revoked_trip_ids": []}))
+        .await
+        .assert_status(409);
+}
+
+#[laravel::test]
+async fn ledger_and_audit_tables_refuse_update_and_delete(app: Application) {
+    issue_alert(&app, "alert-append-only", "SIMULASI").await;
+    assert!(count("transparency_log").await >= 1);
+    assert!(count("audit_log").await >= 1);
+
+    for statement in [
+        db::query!("UPDATE transparency_log SET created_at = NOW()")
+            .update()
+            .await,
+        db::query!("DELETE FROM transparency_log").delete().await,
+        db::query!("UPDATE audit_log SET actor = 'someone else'").update().await,
+        db::query!("DELETE FROM audit_log").delete().await,
+    ] {
+        let error = statement.expect_err("append-only tables refuse UPDATE and DELETE");
+        assert!(error.to_string().contains("append-only"), "{error}");
+    }
+
+    // A second entry claiming the same predecessor would fork the chain.
+    let fork = db::query!(
+        r#"
+        INSERT INTO transparency_log (prev_hash, entry, entry_hash)
+        SELECT prev_hash, entry, entry_hash FROM transparency_log ORDER BY seq LIMIT 1
+        "#
+    )
+    .insert()
+    .await;
+    assert!(fork.is_err(), "UNIQUE (prev_hash) refuses a forked entry");
 }
 
 #[laravel::test]

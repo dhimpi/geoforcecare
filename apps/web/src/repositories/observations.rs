@@ -88,6 +88,7 @@ pub async fn persist_bundle(
                 (bundle_digest, record_index, observation_id, reason, mode)
             VALUES
                 ({digest}, {record_index}, {observation_id}, {reason}, {mode})
+            ON CONFLICT (bundle_digest, record_index) DO NOTHING
             "#
         )
         .insert()
