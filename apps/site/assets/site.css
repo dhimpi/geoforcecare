@@ -83,22 +83,18 @@ img {
 
 .brand {
     display: inline-flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
     text-decoration: none;
     font-weight: 700;
     letter-spacing: -0.01em;
 }
 
-.brand-mark {
+.brand-lockup {
     display: block;
-    flex: none;
-    width: 36px;
-    height: 36px;
-}
-
-.brand-accent {
-    color: #0e8f68;
+    width: auto;
+    height: 38px;
 }
 
 .brand small {

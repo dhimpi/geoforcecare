@@ -1,13 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="GeoForceCare">
-    <rect width="64" height="64" rx="14" fill="#14503c" />
-    <g fill="none" stroke="#6fe0b4" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M32 17 19 41" />
-        <path d="M32 17 45 41" />
-        <path d="M19 41h26" />
-        <path d="M19 41 13 47" />
-        <path d="M45 41 51 47" />
-    </g>
-    <circle cx="19" cy="41" r="3.4" fill="#6fe0b4" />
-    <circle cx="45" cy="41" r="3.4" fill="#6fe0b4" />
-    <circle cx="32" cy="17" r="5.6" fill="#f2a11d" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="t">
+<title id="t">GeoForceCare</title>
+<rect width="64" height="64" rx="14" fill="#0B5D4B"/>
+<path d="M10 50L32 14 M32 14L54 50 M10 50L54 50 M10 50L32 38 M32 38L54 50 M32 38L32 14" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="50" r="4.5" fill="#FFFFFF"/><circle cx="54" cy="50" r="4.5" fill="#FFFFFF"/><circle cx="32" cy="38" r="4.5" fill="#FFFFFF"/><circle cx="32" cy="14" r="6.5" fill="#F2A23C"/>
 </svg>

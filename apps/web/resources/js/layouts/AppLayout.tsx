@@ -2,7 +2,6 @@ import { Link, Head, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Icon, { type IconName } from '../components/Icon';
-import BrandMark from '../components/BrandMark';
 import ModeWatermark from '../components/ModeWatermark';
 import type { Mode, SharedProps } from '../types';
 
@@ -39,14 +38,12 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
             <Head title={`${title} | GeoForceCare`} />
             <div className="flex min-h-screen">
                 <aside className="hidden w-[248px] shrink-0 flex-col border-r border-slate-200/80 bg-white lg:flex">
-                    <Link href="/live" className="flex h-[76px] items-center gap-3 border-b border-slate-100 px-6">
-                        <BrandMark className="h-10 w-10 shrink-0" />
-                        <span>
-                            <span className="block text-sm font-bold tracking-tight">
-                                GeoForce<span className="text-emerald-600">Care</span>
-                            </span>
-                            <span className="mt-0.5 block text-[10px] text-slate-400">Infrastruktur kehadiran</span>
-                        </span>
+                    <Link
+                        href="/live"
+                        className="flex h-[76px] flex-col items-start justify-center gap-0.5 border-b border-slate-100 px-6"
+                    >
+                        <img alt="GeoForceCare" className="h-9 w-auto" height={36} src="/logo-terang.svg" width={172} />
+                        <span className="text-[10px] text-slate-400">Infrastruktur kehadiran</span>
                     </Link>
 
                     <nav aria-label="Navigasi utama" className="flex-1 overflow-y-auto px-3 py-5">
@@ -78,7 +75,14 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                 <div className="flex min-w-0 flex-1 flex-col">
                     <header className="flex min-h-[72px] flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur sm:px-6 xl:px-8">
                         <div className="flex min-w-0 items-center gap-3">
-                            <BrandMark className="h-9 w-9 shrink-0 lg:hidden" />
+                            <img
+                                alt=""
+                                aria-hidden="true"
+                                className="h-9 w-9 shrink-0 lg:hidden"
+                                height={36}
+                                src="/ikon-terang.svg"
+                                width={36}
+                            />
                             <div className="min-w-0">
                                 <p className="text-[11px] text-slate-400">
                                     GeoForceCare <span className="px-1">/</span>{' '}

@@ -13,8 +13,8 @@ android {
         applicationId = "id.geoforcecare"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
 
         // Development backend reached through `adb reverse tcp:8001 tcp:8001`
         // (works for both the emulator and a USB device). Production uses HTTPS.
