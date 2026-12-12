@@ -7,6 +7,7 @@ type Props = {
     open: boolean;
     onClose: () => void;
     mode: Mode;
+    unit: string;
 };
 
 type Tab = 'perangkat' | 'peringatan' | 'pencabutan';
@@ -132,7 +133,7 @@ const PRIMARY =
 const GHOST =
     'rounded-xl border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold text-slate-600 transition hover:border-emerald-300 disabled:cursor-not-allowed disabled:text-slate-400';
 
-export default function OperatorPanel({ open, onClose, mode }: Props) {
+export default function OperatorPanel({ open, onClose, mode, unit }: Props) {
     const [tab, setTab] = useState<Tab>('perangkat');
     const [kind, setKind] = useState<DeviceKind>('hiker');
     const [token, setToken] = useState('');
@@ -174,7 +175,9 @@ export default function OperatorPanel({ open, onClose, mode }: Props) {
     useEffect(() => {
         if (!open) return;
         setToken(window.sessionStorage.getItem(TOKEN_KEY) ?? '');
-    }, [open]);
+        const slug = unit === 'BPBD' ? 'bpbd' : 'basecamp';
+        setAlertId(`alert-${slug}-${Date.now()}`);
+    }, [open, unit]);
 
     const saveToken = useCallback((value: string) => {
         setToken(value);
@@ -396,8 +399,9 @@ export default function OperatorPanel({ open, onClose, mode }: Props) {
                         <p className={LABEL}>Panel Operator</p>
                         <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-800">Registrasi, EWS &amp; pencabutan</h2>
                         <p className="mt-1 text-[10px] text-slate-400">
-                            Mode server <span className="font-mono text-emerald-700">{formattedMode}</span> (read-only). Token admin
-                            hanya disimpan di sessionStorage dan tidak pernah masuk ke QR.
+                            Mode server <span className="font-mono text-emerald-700">{formattedMode}</span> (read-only) ·
+                            Unit aktif <span className="font-semibold text-slate-600">{unit}</span>. Token admin hanya
+                            disimpan di sessionStorage dan tidak pernah masuk ke QR.
                         </p>
                     </div>
                     <button className={GHOST} onClick={onClose} type="button">

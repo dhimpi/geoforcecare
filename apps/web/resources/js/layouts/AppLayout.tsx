@@ -84,6 +84,7 @@ export default function AppLayout({ title, description, mode, children }: Props)
 
                     <div className="border-t border-slate-100 px-6 py-4 text-[10px] leading-4 text-slate-400">
                         <p className="font-semibold text-slate-500">GeoForceCare v0.1</p>
+                        <p className="mt-1 font-semibold text-slate-500">Unit: {operatorUnit}</p>
                         <p className="mt-1">Lingkungan demo. Bukan kanal peringatan resmi PVMBG.</p>
                     </div>
                 </aside>
@@ -111,6 +112,9 @@ export default function AppLayout({ title, description, mode, children }: Props)
                         <div className="flex flex-wrap items-center justify-end gap-2.5">
                             <ModeBadge mode={activeMode} />
                             <label className="flex items-center gap-1.5">
+                                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                                    Unit
+                                </span>
                                 <span className="sr-only">Unit operator</span>
                                 <select
                                     className="rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-bold text-slate-600 outline-none focus:border-emerald-300"
@@ -191,7 +195,12 @@ export default function AppLayout({ title, description, mode, children }: Props)
                 </div>
             </div>
 
-            <OperatorPanel mode={activeMode} onClose={() => setPanelOpen(false)} open={panelOpen} />
+            <OperatorPanel
+                mode={activeMode}
+                onClose={() => setPanelOpen(false)}
+                open={panelOpen}
+                unit={operatorUnit}
+            />
 
             {activeMode === 'SIMULASI' && <ModeWatermark />}
         </div>
