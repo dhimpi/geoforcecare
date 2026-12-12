@@ -29,6 +29,11 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .booted(async |app| {
+            // Resolve trust anchors at boot so missing seeds, the admin token, or
+            // the database URL stop the server instead of surfacing on the first
+            // request. The error names the variable only and never its value.
+            app.resolve::<crate::config::services::TrustAnchors>().await?;
+
             // Polling starts at boot, not at the first request that asks for MAGMA data...
             app.resolve::<MagmaHub>().await?;
 

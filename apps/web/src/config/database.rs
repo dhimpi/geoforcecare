@@ -5,7 +5,9 @@ use laravel::config::{self, Env};
 fn database(env: &Env) -> Database {
     let mut database = Database::from_env(env);
     // Read `DATABASE_URL` from the config env so tests pick up `.env` / `.env.testing`
-    // rather than only the process environment.
+    // rather than only the process environment. Outside `APP_ENV=testing` a missing
+    // value is rejected at boot by the trust-anchor startup guard, so this fallback
+    // never silently serves production traffic.
     let url: String = env
         .get::<String>("DATABASE_URL")
         .or_else(|| std::env::var("DATABASE_URL").ok())

@@ -16,6 +16,12 @@ pub struct TrustAnchors {
 
 #[laravel::container::singleton]
 async fn trust_anchors(config: Section<Gfc>) -> laravel::Result<TrustAnchors> {
+    // Outside the testing environment the server must not start with missing
+    // critical configuration. These checks name the variable but never echo its
+    // value, and there is no fallback to the testing seeds.
+    require_outside_testing(&config, "GFC_ADMIN_TOKEN", config.admin_token.as_deref())?;
+    require_outside_testing(&config, "DATABASE_URL", config.database_url.as_deref())?;
+
     let root_seed = decode_seed("GFC_ROOT_SEED", config.root_seed.as_deref())?;
     let region_seed = decode_seed("GFC_REGION_SEED", config.region_seed.as_deref())?;
     let receipt_seed = decode_seed("GFC_RECEIPT_SEED", config.receipt_seed.as_deref())?;
@@ -43,6 +49,20 @@ async fn trust_anchors(config: Section<Gfc>) -> laravel::Result<TrustAnchors> {
         admin_token: config.admin_token.clone(),
         operating_mode,
     })
+}
+
+/// Rejects a missing/blank variable unless `APP_ENV=testing`. The message names
+/// the variable only, so a misconfiguration never prints a secret.
+fn require_outside_testing(config: &Gfc, name: &str, value: Option<&str>) -> laravel::Result<()> {
+    if config.app_env.trim().eq_ignore_ascii_case("testing") {
+        return Ok(());
+    }
+    if value.is_none_or(|value| value.trim().is_empty()) {
+        return Err(laravel::Error::msg(format!(
+            "{name} must be set when APP_ENV is not testing"
+        )));
+    }
+    Ok(())
 }
 
 /// Parses `GFC_OPERATING_MODE`. Defaults to SIMULASI; `LIVE` must be explicit.
@@ -97,6 +117,16 @@ pub struct Sentry {
 
 #[derive(Debug, Clone, Section)]
 pub struct Gfc {
+    /// Current application environment. Unset defaults to `production` so that
+    /// required production configuration is enforced rather than silently skipped.
+    #[env("APP_ENV", default = "production")]
+    pub app_env: String,
+
+    /// PostgreSQL connection URL. Required outside the testing environment; the
+    /// startup guard rejects a missing value instead of falling back silently.
+    #[env("DATABASE_URL")]
+    pub database_url: Option<String>,
+
     /// How old a 13-byte beacon may be before the server rejects it.
     #[env("GFC_MAX_PACKET_AGE", seconds, default = 300)]
     pub max_packet_age: ExactDuration,
