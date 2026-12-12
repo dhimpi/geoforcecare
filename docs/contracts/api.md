@@ -135,6 +135,7 @@ selalu `[]`, tidak pernah `null` atau dihilangkan.
       "root_public_key_hex": "d04a…"
     }
   ],
+  "signer_public_key_hex": "1f0b…",       // kunci Ed25519 penanda tangan SignedAlert (bukan kunci akar)
   "graph_version": null                // Selalu null sampai graf jalur dirilis
 }
 ```

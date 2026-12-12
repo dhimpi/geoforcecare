@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>GeoForceCare — pratinjau logo</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #F6F4EE; color: #10201B; }
+  h1 { font-size: 18px; margin: 16px 20px 4px; }
+  h2 { font-size: 14px; margin: 0 0 8px; }
+  p.note { margin: 0 20px 12px; font-size: 13px; color: #44524d; }
+  section { padding: 14px 20px; border-top: 1px solid #d9d6cc; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; }
+  .pair > div { padding: 14px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .dark { background: #0C1714; color: #EEF3F0; }
+  .row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+  .row figure { margin: 0; text-align: center; font-size: 11px; color: #5b6863; }
+  .lockup { width: 100%; max-width: 300px; height: auto; }
+  .mask { position: relative; width: 96px; height: 96px; }
+  .mask img { width: 96px; height: 96px; display: block; }
+  .mask::after { content: ""; position: absolute; border: 1px dashed #F2A23C; border-radius: 50%; }
+  .safe-pwa::after { inset: 9.6px; }        /* lingkaran aman 80% */
+  .safe-android::after { inset: 16.9px; }   /* 66 dp dari 108 dp */
+  .circle img { border-radius: 50%; }
+  .squircle img { border-radius: 22%; }
+</style>
+</head>
+<body>
+<h1>GeoForceCare — logo A · Puncak Jejaring</h1>
+<p class="note">Vektor (SVG) dan hasil render PNG. Garis putus-putus jingga = batas zona aman masker platform.</p>
+
+<div class="pair">
+  <div><h2>Logo terang</h2><img class="lockup" src="logo-terang.svg" alt="">
+    <div class="row"><img src="ikon-terang.svg" width="96" alt=""><img src="ikon-terang.svg" width="48" alt=""><img src="ikon-terang.svg" width="32" alt=""><img src="ikon-terang.svg" width="24" alt=""><img src="ikon-terang.svg" width="16" alt=""></div></div>
+  <div class="dark"><h2>Logo gelap</h2><img class="lockup" src="logo-gelap.svg" alt="">
+    <div class="row"><img src="ikon-gelap.svg" width="96" alt=""><img src="ikon-gelap.svg" width="48" alt=""><img src="ikon-gelap.svg" width="32" alt=""><img src="ikon-gelap.svg" width="24" alt=""><img src="ikon-gelap.svg" width="16" alt=""></div></div>
+</div>
+
+<section>
+  <h2>PNG (ukuran asli, tanpa skala)</h2>
+  <div class="row">
+    <figure><img src="png/ikon-terang-16.png" alt=""><figcaption>16</figcaption></figure>
+    <figure><img src="png/ikon-terang-32.png" alt=""><figcaption>32</figcaption></figure>
+    <figure><img src="png/ikon-terang-48.png" alt=""><figcaption>48</figcaption></figure>
+    <figure><img src="png/ikon-terang-64.png" alt=""><figcaption>64</figcaption></figure>
+    <figure><img src="png/ikon-gelap-64.png" alt=""><figcaption>64 gelap</figcaption></figure>
+    <figure><img src="png/ikon-terang-128.png" alt=""><figcaption>128</figcaption></figure>
+  </div>
+</section>
+
+<section>
+  <h2>Web dan Android (diperkecil ke 96 px)</h2>
+  <div class="row">
+    <figure class="squircle"><img src="web/apple-touch-icon.png" width="96" alt=""><figcaption>apple-touch 180</figcaption></figure>
+    <figure><div class="mask safe-pwa"><img src="web/icon-maskable-512.png" alt=""></div><figcaption>maskable 512</figcaption></figure>
+    <figure class="circle"><div class="mask safe-pwa"><img src="web/icon-maskable-512.png" alt=""></div><figcaption>maskable, masker bulat</figcaption></figure>
+    <figure><img src="android/res/mipmap-xxxhdpi/ic_launcher.png" width="96" alt=""><figcaption>ic_launcher 192</figcaption></figure>
+    <figure><img src="android/res/mipmap-xxxhdpi/ic_launcher_round.png" width="96" alt=""><figcaption>ic_launcher_round 192</figcaption></figure>
+    <figure><div class="mask safe-android" style="background:#0B5D4B"><img src="src/android-foreground.svg" alt=""></div><figcaption>adaptif 108 dp</figcaption></figure>
+    <figure class="circle"><div class="mask" style="background:#0B5D4B;border-radius:50%;overflow:hidden"><img src="src/android-foreground.svg" style="width:144px;height:144px;margin:-24px" alt=""></div><figcaption>adaptif, masker bulat</figcaption></figure>
+  </div>
+</section>
+</body>
+</html>
