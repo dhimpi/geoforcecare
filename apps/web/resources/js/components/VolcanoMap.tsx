@@ -225,12 +225,19 @@ export default function VolcanoMap({ volcanoes = [], zones = null, className = '
         markers.current = volcanoes.map((volcano) => {
             const style =
                 volcano.levelRank === null ? UNKNOWN_STYLE : (LEVEL_STYLE[volcano.levelRank] ?? UNKNOWN_STYLE);
+            // A small mountain glyph coloured by level; the name appears when the
+            // pointer (or keyboard focus) reaches the marker.
             const element = document.createElement('button');
             element.type = 'button';
-            element.title = `${volcano.name} — ${volcano.levelText}`;
             element.setAttribute('aria-label', `${volcano.name}, ${volcano.levelText}`);
             element.className = 'gfc-volcano-marker';
             element.style.setProperty('--marker-fill', style.fill);
+            element.innerHTML = `
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M2.5 20 9 7.5l4 7 2.4-4.2L21.5 20Z" />
+                </svg>
+                <span class="gfc-volcano-label">${escapeHtml(volcano.name)}</span>
+            `;
 
             return new Marker({ element, anchor: 'center' })
                 .setLngLat([volcano.longitude, volcano.latitude])
@@ -265,8 +272,24 @@ export default function VolcanoMap({ volcanoes = [], zones = null, className = '
     );
 }
 
-/** Bounding box of every polygon ring in the collection, or `null` when empty. */
-function boundsOf(zones: ZoneCollection): [[number, number], [number, number]] | null {
+/** Escapes user/source text before it is placed in marker HTML. */
+function escapeHtml(value: string): string {
+    return value.replace(
+        /[&<>"']/g,
+        (character) =>
+            ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;',
+            })[character] ?? character,
+    );
+}
+
+/** Bounding box of every polygon ring in the collection, or `null` when empty. */ function boundsOf(
+    zones: ZoneCollection,
+): [[number, number], [number, number]] | null {
     let minLon = Number.POSITIVE_INFINITY;
     let minLat = Number.POSITIVE_INFINITY;
     let maxLon = Number.NEGATIVE_INFINITY;

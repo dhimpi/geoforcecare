@@ -13,26 +13,66 @@
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
 
-/* Volcano markers are built imperatively by MapLibre, so they need plain CSS. */
+/* Volcano markers are built imperatively by MapLibre, so they need plain CSS.
+   Each marker is a small mountain glyph; hovering (or focusing) it reveals the
+   volcano name without opening a popup. */
 .gfc-volcano-marker {
-    width: 14px;
-    height: 14px;
+    position: relative;
+    width: 20px;
+    height: 20px;
     padding: 0;
-    border: 2px solid #ffffff;
-    border-radius: 9999px;
-    background-color: var(--marker-fill, #64748b);
-    box-shadow: 0 1px 4px rgb(15 23 42 / 0.45);
+    border: 0;
+    background: transparent;
+    color: var(--marker-fill, #64748b);
     cursor: pointer;
-    transition:
-        transform 120ms ease,
-        box-shadow 120ms ease;
+    filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.55));
+    transition: transform 120ms ease;
+}
+
+.gfc-volcano-marker svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.gfc-volcano-marker svg path {
+    fill: currentColor;
+    stroke: #ffffff;
+    stroke-width: 1.4;
+    stroke-linejoin: round;
+    paint-order: stroke fill;
 }
 
 .gfc-volcano-marker:hover,
 .gfc-volcano-marker:focus-visible {
-    transform: scale(1.35);
-    box-shadow:
-        0 0 0 4px rgb(255 255 255 / 0.35),
-        0 2px 6px rgb(15 23 42 / 0.5);
+    transform: scale(1.25);
     outline: none;
+}
+
+.gfc-volcano-label {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 50%;
+    z-index: 5;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgb(15 23 42 / 0.92);
+    color: #f8fafc;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(-50%) translateY(2px);
+    transition:
+        opacity 100ms ease,
+        transform 100ms ease;
+    box-shadow: 0 2px 6px rgb(15 23 42 / 0.4);
+}
+
+.gfc-volcano-marker:hover .gfc-volcano-label,
+.gfc-volcano-marker:focus-visible .gfc-volcano-label {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
 }
