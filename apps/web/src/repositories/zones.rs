@@ -25,7 +25,7 @@ pub async fn list_zones(mode: OperationalMode) -> laravel::Result<Vec<ZoneRow>> 
     let mode = mode_str(mode);
     db::query!(
         r#"
-        SELECT id, mode, source, volcano_code, level_text, recommendation_text,
+        SELECT id::text AS id, mode, source, volcano_code, level_text, recommendation_text,
                parse_confidence, magma_published_at, fetched_at
         FROM zones
         WHERE mode = {mode}

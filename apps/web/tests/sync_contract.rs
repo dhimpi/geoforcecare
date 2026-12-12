@@ -6,11 +6,10 @@
 //! that revocation status is reported per authenticated device, and that each
 //! served alert plus its 7 compact-EWS fragments verify cryptographically.
 //!
-//! Like `api.rs`, this needs `docker compose up -d db` with the committed
-//! migrations applied and `PGSSLMODE=disable`. All scenarios run in a single
-//! `#[laravel::test]` so the file shares one connection pool (see `api.rs`).
+//! Like `api.rs`, this needs `docker compose up -d db` and the dedicated test
+//! database `gfc_web_test` (see `.env.testing`). Each `#[laravel::test]` gets an
+//! isolated slot database, rolled back on completion.
 
-use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_protocol::reassemble_ews_fragments;
@@ -57,23 +56,6 @@ fn receipt_public_key() -> [u8; 32] {
         .try_into()
         .expect("receipt seed is 32 bytes");
     Ed25519Signer::from_seed(seed).expect("valid seed").public_key()
-}
-
-/// Serializes scenarios that share one PostgreSQL database.
-fn db_lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-async fn reset_db() {
-    db::query!(
-        "TRUNCATE trips, presence_observations, custody_receipts, signed_alerts, \
-         alert_fragments, revocation_lists, magma_poll_state, audit_log, devices, \
-         presence_current, transparency_log, rejected_observations RESTART IDENTITY CASCADE"
-    )
-    .statement()
-    .await
-    .expect("reset test database");
 }
 
 /// Normalizes a JSON value to its shape: object keys (recursively) and the JSON
@@ -128,11 +110,46 @@ async fn activate_device(app: &Application, relay: &P256TestSigner) -> DeviceCer
     serde_json::from_value(response.json()["cert"].clone()).expect("certificate returned")
 }
 
-async fn issue_alert(app: &Application, alert_id: &str, mode: &str, signed_at: u64, ttl: u64) {
+/// Seeds one official zone per mode so `hazard_zones` exercises real rows and
+/// mode isolation. The zone text mirrors an official MAGMA recommendation
+/// verbatim. No trail-graph data exists in the schema, so `graph_version` stays
+/// null (see the assertion below) — we do not invent a table to make it pass.
+async fn seed_zones() {
+    db::query!(
+        r#"
+        INSERT INTO zones
+            (id, mode, source, volcano_code, level_text, recommendation_text,
+             parse_confidence, magma_published_at, fetched_at)
+        VALUES
+            ('00000000-0000-0000-0000-000000000001'::uuid, 'SIMULASI',
+             'MAGMA Indonesia, PVMBG', 'MAR', 'Level II (Waspada)',
+             'Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.',
+             'high', 0, 0),
+            ('00000000-0000-0000-0000-000000000002'::uuid, 'LIVE',
+             'MAGMA Indonesia, PVMBG', 'MAR', 'Level II (Waspada)',
+             'Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.',
+             'high', 0, 0)
+        "#
+    )
+    .insert()
+    .await
+    .expect("seed zones");
+}
+
+fn alert_ids(body: &Value) -> Vec<String> {
+    body["active_alerts"]
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|alert| alert["alert_id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+async fn issue_alert(app: &Application, alert_id: &str, mode: &str, signed_at: u64, ttl: u64, volcano_code: &str) {
     let body = json!({
         "alert_id": alert_id,
         "mode": mode,
-        "volcano_code": "MAR",
+        "volcano_code": volcano_code,
         "level_text": "Level II (Waspada)",
         "recommendation_text": "Masyarakat tidak diperbolehkan memasuki wilayah radius 3 km.",
         "magma_published_at": signed_at,
@@ -169,6 +186,49 @@ async fn sync(app: &Application, relay: &P256TestSigner, path: &str) -> Value {
         .await;
     response.assert_status(200);
     response.json()
+}
+
+/// Application factory for the LIVE operating mode. `#[laravel::test]` builds
+/// every test in its own isolated, migrated database slot, so the mode has to be
+/// chosen per test via the `app = ...` argument rather than by constructing a
+/// second application inside a test (which would get a separate slot).
+fn live_mode_app() -> Application {
+    app::testing::configure()
+        .with_env("GFC_OPERATING_MODE", "LIVE")
+        .create()
+}
+
+/// Asserts the `/sync` body carries the full, mode-independent contract shape:
+/// the exact top-level keys and the JSON type of each. Running this for both
+/// LIVE and SIMULASI proves the two modes never diverge in shape.
+fn assert_sync_shape(body: &Value) {
+    let object = body.as_object().expect("sync body is an object");
+    let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec![
+            "active_alerts",
+            "ews_fragments",
+            "graph_version",
+            "hazard_zones",
+            "mode",
+            "ok",
+            "regions",
+            "revocation",
+            "server_time",
+        ],
+        "unexpected top-level keys: {body}"
+    );
+    assert_eq!(body["ok"], json!(true), "{body}");
+    assert!(body["server_time"].is_u64(), "{body}");
+    assert!(body["mode"].is_string(), "{body}");
+    assert!(body["active_alerts"].is_array(), "{body}");
+    assert!(body["ews_fragments"].is_array(), "{body}");
+    assert!(body["hazard_zones"].is_array(), "{body}");
+    assert!(body["regions"].is_array(), "{body}");
+    assert!(body["graph_version"].is_null(), "{body}");
+    assert!(body["revocation"].is_object(), "{body}");
 }
 
 /// Asserts every served alert in `body` verifies against the authority key and
@@ -215,14 +275,11 @@ fn assert_alerts_verify(body: &Value, expected_mode: AlertMode) {
 }
 
 #[laravel::test]
-#[allow(clippy::await_holding_lock, clippy::too_many_lines)]
 async fn sync_contract_is_consistent_across_modes(app: Application) {
-    let _guard = db_lock();
-
-    reset_db().await;
     register_trip(&app).await;
     let relay = P256TestSigner::generate().expect("p256 key");
     activate_device(&app, &relay).await;
+    seed_zones().await;
 
     let empty = sync(&app, &relay, "/api/v1/gfc/sync").await;
     assert_eq!(empty["ok"], json!(true), "{empty}");
@@ -230,21 +287,38 @@ async fn sync_contract_is_consistent_across_modes(app: Application) {
     assert!(empty["server_time"].as_u64().is_some(), "{empty}");
     assert_eq!(empty["active_alerts"], json!([]), "{empty}");
     assert_eq!(empty["ews_fragments"], json!([]), "{empty}");
-    assert!(empty["hazard_zones"].is_array(), "{empty}");
+
+    // Only the SIMULASI zone is served, with its official attribution intact.
+    let zones = empty["hazard_zones"].as_array().expect("hazard_zones array");
+    assert_eq!(zones.len(), 1, "only the SIMULASI zone is served: {empty}");
+    assert_eq!(zones[0]["mode"], json!("SIMULASI"), "{empty}");
+    assert_eq!(zones[0]["volcano_code"], json!("MAR"), "{empty}");
+    assert_eq!(zones[0]["source"], json!("MAGMA Indonesia, PVMBG"), "{empty}");
+    assert!(
+        zones[0]["recommendation_text"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "{empty}"
+    );
+
     assert_eq!(empty["revocation"]["device_status"], json!("ok"), "{empty}");
     assert_eq!(empty["revocation"]["seq_no"], Value::Null, "{empty}");
     assert_eq!(empty["revocation"]["list"], Value::Null, "{empty}");
+    // No trail graph has been released yet, so the field is present but null.
+    // There is no source for a real version, so the contract reports null until
+    // one exists rather than inventing schema purely to populate it.
     assert_eq!(empty["graph_version"], Value::Null, "{empty}");
 
     // Alerts: two active SIMULASI (newer first), one expired SIMULASI, one LIVE.
     let now = now_secs();
-    issue_alert(&app, "sim-old", "SIMULASI", now - 600, 3600).await;
-    issue_alert(&app, "sim-new", "SIMULASI", now, 3600).await;
-    issue_alert(&app, "sim-expired", "SIMULASI", now - 7200, 60).await;
-    issue_alert(&app, "live-1", "LIVE", now, 3600).await;
+    issue_alert(&app, "sim-old", "SIMULASI", now - 600, 3600, "MAR").await;
+    issue_alert(&app, "sim-new", "SIMULASI", now, 3600, "MAR").await;
+    issue_alert(&app, "sim-expired", "SIMULASI", now - 7200, 60, "MAR").await;
+    issue_alert(&app, "live-1", "LIVE", now, 3600, "MAR").await;
 
     let sim = sync(&app, &relay, "/api/v1/gfc/sync").await;
     assert_eq!(sim["mode"], json!("SIMULASI"), "{sim}");
+    assert_sync_shape(&sim);
     assert_alerts_verify(&sim, AlertMode::Simulasi);
 
     let ids: Vec<&str> = sim["active_alerts"]
@@ -269,27 +343,6 @@ async fn sync_contract_is_consistent_across_modes(app: Application) {
         .collect();
     assert!(!forced_ids.contains(&"live-1"), "{forced}");
 
-    // A LIVE-configured application serves only LIVE alerts. The device
-    // certificate verifies because both apps share the same trust seeds.
-    let live_app = app::testing::configure()
-        .with_env("GFC_OPERATING_MODE", "LIVE")
-        .create();
-    let live = live_app
-        .scope(async || sync(&live_app, &relay, "/api/v1/gfc/sync").await)
-        .await;
-    assert_eq!(live["mode"], json!("LIVE"), "{live}");
-    let live_ids: Vec<&str> = live["active_alerts"]
-        .as_array()
-        .expect("array")
-        .iter()
-        .map(|alert| alert["alert_id"].as_str().expect("id"))
-        .collect();
-    assert_eq!(live_ids, vec!["live-1"], "{live}");
-    assert_alerts_verify(&live, AlertMode::Live);
-
-    // Same JSON shape for both modes (keys and value types, times normalized).
-    assert_eq!(shape_of(&sim), shape_of(&live), "LIVE and SIMULASI shapes differ");
-
     // Revoking the authenticated device is reported through `device_status`
     // instead of locking it out of its own trust state.
     let revoke = json!({
@@ -312,4 +365,180 @@ async fn sync_contract_is_consistent_across_modes(app: Application) {
         shape_of(&sim["active_alerts"]),
         "{revoked}"
     );
+}
+
+#[laravel::test(app = live_mode_app)]
+async fn live_app_serves_only_live_alerts_and_zones(app: Application) {
+    register_trip(&app).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    activate_device(&app, &relay).await;
+    seed_zones().await;
+
+    let now = now_secs();
+    issue_alert(&app, "live-1", "LIVE", now, 3600, "MAR").await;
+    issue_alert(&app, "sim-1", "SIMULASI", now, 3600, "MAR").await;
+
+    let live = sync(&app, &relay, "/api/v1/gfc/sync").await;
+    assert_eq!(live["mode"], json!("LIVE"), "{live}");
+    assert_sync_shape(&live);
+    assert_alerts_verify(&live, AlertMode::Live);
+    assert_eq!(alert_ids(&live), vec!["live-1"], "{live}");
+
+    // Zones are isolated by mode too: LIVE serves only the LIVE zone.
+    let zones = live["hazard_zones"].as_array().expect("hazard_zones array");
+    assert_eq!(zones.len(), 1, "only the LIVE zone is served: {live}");
+    assert_eq!(zones[0]["mode"], json!("LIVE"), "{live}");
+    assert_eq!(zones[0]["id"], json!("00000000-0000-0000-0000-000000000002"), "{live}");
+
+    // A client-supplied `mode=SIMULASI` must not demote a LIVE server.
+    let forced = sync(&app, &relay, "/api/v1/gfc/sync?mode=SIMULASI").await;
+    assert_eq!(forced["mode"], json!("LIVE"), "{forced}");
+    assert_eq!(alert_ids(&forced), vec!["live-1"], "{forced}");
+}
+
+#[laravel::test]
+async fn sync_filters_alerts_by_volcano_code(app: Application) {
+    register_trip(&app).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    activate_device(&app, &relay).await;
+
+    let now = now_secs();
+    issue_alert(&app, "sim-mar", "SIMULASI", now, 3600, "MAR").await;
+    issue_alert(&app, "sim-smr", "SIMULASI", now - 10, 3600, "SMR").await;
+
+    // Without a filter both volcanoes are served, newest first.
+    let all = sync(&app, &relay, "/api/v1/gfc/sync").await;
+    assert_eq!(alert_ids(&all), vec!["sim-mar", "sim-smr"], "{all}");
+
+    // `?volcano_code=smr` narrows the feed to a single volcano (case-sensitive).
+    let filtered = sync(&app, &relay, "/api/v1/gfc/sync?volcano_code=SMR").await;
+    assert_eq!(alert_ids(&filtered), vec!["sim-smr"], "{filtered}");
+
+    // An empty/whitespace filter is treated as no filter.
+    let blank = sync(&app, &relay, "/api/v1/gfc/sync?volcano_code=%20").await;
+    assert_eq!(alert_ids(&blank), vec!["sim-mar", "sim-smr"], "{blank}");
+}
+
+/// Sends a `/sync` request with the given headers and asserts the status code
+/// plus the machine-readable error body (`ok: false`, exact `error` message).
+async fn assert_sync_error(app: &Application, expected: u16, headers: &[(&str, &str)], message: &str) {
+    let mut request = app.get("/api/v1/gfc/sync");
+    for (key, value) in headers {
+        request = request.header(key, value);
+    }
+    let response = request.await;
+    response.assert_status(expected);
+    let body = response.json();
+    assert_eq!(body["ok"], json!(false), "{body}");
+    assert_eq!(body["error"], json!(message), "{body}");
+}
+
+/// Every documented rejection path is exercised: 401 for missing/invalid
+/// credentials or clock skew, 400 for malformed headers, and 403 when the
+/// device is not activated. The contract (`docs/contracts/api.md`) fixes both
+/// the status code and the exact message for each case.
+#[laravel::test]
+async fn sync_rejects_malformed_and_unauthorized_requests(app: Application) {
+    register_trip(&app).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    activate_device(&app, &relay).await;
+
+    let device = hex(&DEVICE_ID);
+    let unknown_device = hex(&[0xAB; 16]);
+    let timestamp = now_secs().to_string();
+    let stale = now_secs().saturating_sub(1_000).to_string();
+    let good_sig = hex(&sync_signature(&relay, now_secs()));
+    let zero_sig = hex(&[0u8; 64]);
+
+    // No headers at all.
+    assert_sync_error(&app, 401, &[], "missing X-GFC-Device-Id header").await;
+    // Device id is not hex, then not 16 bytes.
+    assert_sync_error(&app, 400, &[("x-gfc-device-id", "zz")], "X-GFC-Device-Id must be hex").await;
+    assert_sync_error(
+        &app,
+        400,
+        &[("x-gfc-device-id", "abcd")],
+        "X-GFC-Device-Id must be 16 bytes (32 hex chars)",
+    )
+    .await;
+    // Timestamp missing, then unparsable.
+    assert_sync_error(
+        &app,
+        401,
+        &[
+            ("x-gfc-device-id", device.as_str()),
+            ("x-gfc-signature", good_sig.as_str()),
+        ],
+        "missing X-GFC-Timestamp header",
+    )
+    .await;
+    assert_sync_error(
+        &app,
+        400,
+        &[
+            ("x-gfc-device-id", device.as_str()),
+            ("x-gfc-timestamp", "soon"),
+            ("x-gfc-signature", good_sig.as_str()),
+        ],
+        "X-GFC-Timestamp must be unix seconds",
+    )
+    .await;
+    // Signature missing, then not hex.
+    assert_sync_error(
+        &app,
+        401,
+        &[
+            ("x-gfc-device-id", device.as_str()),
+            ("x-gfc-timestamp", timestamp.as_str()),
+        ],
+        "missing X-GFC-Signature header",
+    )
+    .await;
+    assert_sync_error(
+        &app,
+        400,
+        &[
+            ("x-gfc-device-id", device.as_str()),
+            ("x-gfc-timestamp", timestamp.as_str()),
+            ("x-gfc-signature", "nothex"),
+        ],
+        "X-GFC-Signature must be hex",
+    )
+    .await;
+    // Timestamp outside the allowed skew window.
+    assert_sync_error(
+        &app,
+        401,
+        &[
+            ("x-gfc-device-id", device.as_str()),
+            ("x-gfc-timestamp", stale.as_str()),
+            ("x-gfc-signature", good_sig.as_str()),
+        ],
+        "X-GFC-Timestamp is outside the allowed skew",
+    )
+    .await;
+    // Activated device, but the signature does not verify.
+    assert_sync_error(
+        &app,
+        401,
+        &[
+            ("x-gfc-device-id", device.as_str()),
+            ("x-gfc-timestamp", timestamp.as_str()),
+            ("x-gfc-signature", zero_sig.as_str()),
+        ],
+        "invalid device signature",
+    )
+    .await;
+    // Well-formed request from a device that was never activated.
+    assert_sync_error(
+        &app,
+        403,
+        &[
+            ("x-gfc-device-id", unknown_device.as_str()),
+            ("x-gfc-timestamp", timestamp.as_str()),
+            ("x-gfc-signature", good_sig.as_str()),
+        ],
+        "device is not activated",
+    )
+    .await;
 }

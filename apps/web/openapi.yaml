@@ -243,7 +243,10 @@ components:
           items:
             $ref: '#/components/schemas/Region'
         graph_version:
-          type: [integer, 'null']
+          type: 'null'
+          description: >-
+            Always null until a trail graph is released. The current schema has no
+            trail-graph version, so the server reports null rather than inventing one.
     LiveStatusResponse:
       type: object
       additionalProperties: true

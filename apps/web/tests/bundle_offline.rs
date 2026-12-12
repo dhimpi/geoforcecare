@@ -4,11 +4,10 @@
 //! rejection without failing the batch, relay attribution, two-layer dedup,
 //! Merkle custody receipts, transaction atomicity, and boundary rejections.
 //!
-//! Like `api.rs`, this needs `docker compose up -d db` with the committed
-//! migrations applied and `PGSSLMODE=disable`. All scenarios run in one
-//! `#[laravel::test]` so the file shares a single connection pool.
+//! Like `api.rs`, this needs `docker compose up -d db` and the dedicated test
+//! database `gfc_web_test` (see `.env.testing`). Each scenario is a separate
+//! `#[laravel::test]` with an isolated slot database rolled back on completion.
 
-use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_ledger::ingest::{AcceptedObservation, compute_bundle_digest};
@@ -54,23 +53,6 @@ fn unhex(raw: &str) -> Vec<u8> {
 fn signer_from_hex(seed_hex: &str) -> Ed25519Signer {
     let seed: [u8; 32] = unhex(seed_hex).as_slice().try_into().expect("32-byte seed");
     Ed25519Signer::from_seed(seed).expect("valid seed")
-}
-
-/// Serializes scenarios that share one PostgreSQL database.
-fn db_lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-async fn reset_db() {
-    db::query!(
-        "TRUNCATE trips, presence_observations, custody_receipts, signed_alerts, \
-         alert_fragments, revocation_lists, magma_poll_state, audit_log, devices, \
-         presence_current, transparency_log, rejected_observations RESTART IDENTITY CASCADE"
-    )
-    .statement()
-    .await
-    .expect("reset test database");
 }
 
 async fn count(table: &str) -> i64 {
@@ -198,21 +180,19 @@ fn receipt_from(value: &Value) -> CustodyReceipt {
     serde_json::from_value(value["receipt"].clone()).expect("CustodyReceipt json")
 }
 
-#[laravel::test]
-#[allow(clippy::await_holding_lock, clippy::too_many_lines)]
-async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Application) {
-    let _guard = db_lock();
-    let now_epoch = epoch_of(now_secs());
-    let receipt_signer = signer_from_hex(RECEIPT_SEED_HEX);
-    let receipt_pub = receipt_signer.public_key();
+// Each scenario is its own `#[laravel::test]`; `refresh_database` isolates and
+// rolls back its slot, so no manual cleanup is needed and tests may run in
+// parallel.
 
-    // --- 1. A ~500-record offline bundle is accepted; presence_current tracks
-    // the newest beacon time, not bundle order. ---
-    reset_db().await;
+#[laravel::test]
+async fn large_offline_bundle_is_accepted(app: Application) {
+    let now_epoch = epoch_of(now_secs());
     register_trip(&app, now_epoch.saturating_sub(40), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;
 
+    // A ~500-record offline bundle is accepted; presence_current tracks the
+    // newest beacon time, not bundle order.
     let records = build_slots(500);
     let raw = flatten(&records);
     let (status, body) = post_bundle(&app, &cert_a, &relay_a, 1, &raw).await;
@@ -235,9 +215,11 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
         newest,
         "presence_current keeps the newest beacon time, not the last record in the bundle"
     );
+}
 
-    // --- 2. A bad record is rejected per record; good records still land. ---
-    reset_db().await;
+#[laravel::test]
+async fn bad_records_are_rejected_per_record(app: Application) {
+    let now_epoch = epoch_of(now_secs());
     register_trip(&app, now_epoch.saturating_sub(40), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;
@@ -265,11 +247,14 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
         .collect();
     assert_eq!(reasons, vec!["bad_mac", "out_of_window"], "{body}");
     assert_eq!(count("presence_observations").await, 3);
+}
 
-    // --- 3. A relay carrying another trip's beacons is accepted; the relay id
-    // is recorded, and the same beacon via a second relay yields a different
-    // observation id. ---
-    reset_db().await;
+#[laravel::test]
+async fn relay_attribution_binds_observation_id(app: Application) {
+    // A relay carrying another trip's beacons is accepted; the relay id is
+    // recorded, and the same beacon via a second relay yields a different
+    // observation id.
+    let now_epoch = epoch_of(now_secs());
     register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let relay_c = P256TestSigner::generate().expect("p256 key");
@@ -305,10 +290,13 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
     assert!(stored_relays.contains(&DEVICE_A.to_vec()), "{stored_relays:?}");
     assert!(stored_relays.contains(&DEVICE_C.to_vec()), "{stored_relays:?}");
     assert_eq!(count("presence_observations").await, 2);
+}
 
-    // --- 4. Dedup: identical bundle is idempotent, an in-bundle duplicate raw
-    // packet is skipped, and a re-upload after a "restart" still inserts nothing. ---
-    reset_db().await;
+#[laravel::test]
+async fn duplicate_bundles_are_idempotent(app: Application) {
+    // Dedup: identical bundle is idempotent, an in-bundle duplicate raw packet
+    // is skipped, and a re-upload after a "restart" still inserts nothing.
+    let now_epoch = epoch_of(now_secs());
     register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;
@@ -339,9 +327,15 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
     let (_, after_restart) = post_bundle(&app, &cert_a, &relay_a, 7, &raw).await;
     assert_eq!(after_restart["newly_inserted"], json!(0), "{after_restart}");
     assert_eq!(count("presence_observations").await, 2);
+}
 
-    // --- 5. Custody receipt + Merkle proofs cover exactly the accepted ids. ---
-    reset_db().await;
+#[laravel::test]
+async fn custody_receipt_covers_accepted_ids_and_persists(app: Application) {
+    // Custody receipt + Merkle proofs cover exactly the accepted ids, and the
+    // receipt is persisted matching the response.
+    let now_epoch = epoch_of(now_secs());
+    let receipt_signer = signer_from_hex(RECEIPT_SEED_HEX);
+    let receipt_pub = receipt_signer.public_key();
     register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;
@@ -408,10 +402,14 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
     assert_eq!(stored.signature, receipt.signature, "receipt signature persisted");
     assert_eq!(stored.accepted_count, 5, "accepted count persisted");
     assert_eq!(stored.batch_seq, 1, "batch sequence persisted");
+}
 
-    // --- 6. Atomicity: a failure after persisting rolls back observations and
-    // receipts together. ---
-    reset_db().await;
+#[laravel::test]
+async fn failed_persist_rolls_back_atomically(app: Application) {
+    // Atomicity: a failure after persisting rolls back observations and
+    // receipts together.
+    let now_epoch = epoch_of(now_secs());
+    let receipt_signer = signer_from_hex(RECEIPT_SEED_HEX);
     register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
 
     let observation_id = [0xAB; 16];
@@ -463,9 +461,14 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
     }
     assert_eq!(count("presence_observations").await, 0, "no partial observations");
     assert_eq!(count("custody_receipts").await, 0, "no partial receipt");
+}
 
-    // --- 7. Boundary rejections return the right status and persist nothing. ---
-    reset_db().await;
+#[laravel::test]
+async fn boundary_rejections_return_status_and_persist_nothing(app: Application) {
+    // Boundary rejections (bad signature, bad length, empty, expired cert,
+    // revoked relay, unknown device) and the body limit return the right status
+    // and persist nothing.
+    let now_epoch = epoch_of(now_secs());
     register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;
@@ -535,13 +538,16 @@ async fn bundle_ingest_survives_offline_relay_and_replay_edge_cases(app: Applica
     let (status, body) = post_bundle(&app, &unregistered, &wrong, 6, &raw).await;
     assert_eq!(status, 403, "{body}");
 
-    // --- 8. Oversized bundles are refused by the body limit (413). ---
+    // Oversized bundles are refused by the body limit (413).
     let oversized = vec![0u8; 300_000];
     let (status, _) = post_bundle(&app, &cert_a, &relay_a, 7, &oversized).await;
     assert_eq!(status, 413, "bundles over the 256 KB limit are rejected");
+}
 
-    // --- 9. A revoked trip is rejected per record; nothing is persisted. ---
-    reset_db().await;
+#[laravel::test]
+async fn revoked_trip_is_rejected_per_record(app: Application) {
+    // A revoked trip is rejected per record; nothing is persisted.
+    let now_epoch = epoch_of(now_secs());
     register_trip(&app, now_epoch.saturating_sub(4), now_epoch).await;
     let relay_a = P256TestSigner::generate().expect("p256 key");
     let cert_a = activate_device(&app, DEVICE_A, &relay_a).await;

@@ -79,9 +79,14 @@ selalu `[]`, tidak pernah `null` atau dihilangkan.
       "root_public_key_hex": "d04a…"
     }
   ],
-  "graph_version": null                // Versi graf jalur; null bila tidak berlaku
+  "graph_version": null                // Selalu null sampai graf jalur dirilis
 }
 ```
+
+Field `graph_version` **selalu `null`** sampai sebuah graf jalur benar-benar
+dirilis. Skema saat ini tidak menyimpan versi graf, jadi server melaporkan `null`
+dengan jujur daripada mengarang nilai. Ketika tabel graf jalur ada kelak, field
+ini baru boleh berisi versi bilangan bulat.
 
 ### Jaminan
 

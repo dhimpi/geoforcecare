@@ -1,18 +1,15 @@
 //! End-to-end integration tests against a real PostgreSQL/PostGIS database.
 //!
 //! These exercise the real handlers and repositories (no in-memory ledger), so
-//! they need `docker compose up -d db`, the schema applied (the committed
-//! migrations), and a `DATABASE_URL` pointing at the PostGIS database.
-//! `PGSSLMODE=disable` must be set (see `.env.testing`) because the local
-//! PostgreSQL has no TLS.
+//! they need `docker compose up -d db` and a `DATABASE_URL` pointing at the
+//! dedicated test database `gfc_web_test` (see `.env.testing`). `PGSSLMODE=disable`
+//! is set there because the local PostgreSQL has no TLS.
 //!
-//! Every database scenario runs inside a single `#[laravel::test]` so the whole
-//! file shares one [`Application`] and therefore one connection pool — opening a
-//! fresh pool per test over the Docker Desktop Windows port proxy is what makes
-//! connections reset/timed out. Between scenarios `reset_db` truncates the
-//! mutable tables so each starts from the migrated schema.
+//! `testing::configure()` enables `refresh_database()`, so every `#[laravel::test]`
+//! borrows an isolated slot database built from the committed migrations and rolls
+//! it back on completion. Tests therefore need no manual cleanup and may run in
+//! parallel.
 
-use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_ledger::ingest::compute_bundle_digest;
@@ -47,24 +44,6 @@ fn unhex(raw: &str) -> Vec<u8> {
     (0..raw.len() / 2)
         .map(|i| u8::from_str_radix(&raw[2 * i..2 * i + 2], 16).expect("valid hex"))
         .collect()
-}
-
-/// Serializes tests that share one PostgreSQL database, recovering from panics.
-fn db_lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Empties every mutable table so each scenario starts from the migrated schema.
-async fn reset_db() {
-    db::query!(
-        "TRUNCATE trips, presence_observations, custody_receipts, signed_alerts, \
-         alert_fragments, revocation_lists, magma_poll_state, audit_log, devices, \
-         presence_current, transparency_log, rejected_observations RESTART IDENTITY CASCADE"
-    )
-    .statement()
-    .await
-    .expect("reset test database");
 }
 
 /// Counts rows in a known table (literal SQL per table, so the query macro
@@ -200,28 +179,41 @@ async fn the_api_reports_laravels_version(app: Application) {
         .assert_json(json!({ "laravel": laravel::VERSION }));
 }
 
-/// All PostgreSQL-backed scenarios, run sequentially on a single application and
-/// connection pool. `reset_db` empties the mutable tables before each scenario.
-///
-/// The guard is a plain `std::sync::Mutex` and is intentionally held across
-/// `await` points: it serializes every scenario against the one shared database.
-/// (An async mutex is unnecessary — there is no concurrent work inside a test.)
+/// The public headcount route is throttled at 120 requests/minute per client
+/// (guest → IP, `0.0.0.0` in tests). Because each app owns its own memory cache,
+/// this count is isolated from every other test: the 121st request is the first
+/// to get `429`.
 #[laravel::test]
-#[allow(clippy::await_holding_lock)]
-async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
-    let _guard = db_lock();
+async fn public_route_returns_429_after_the_rate_limit(app: Application) {
+    for _ in 0..120 {
+        app.post("/api/v1/gfc/headcount")
+            .json(json!({ "waypoints": [] }))
+            .await
+            .assert_status(200);
+    }
 
-    // 1. Trip registration persists and defaults to SIMULASI.
-    reset_db().await;
+    app.post("/api/v1/gfc/headcount")
+        .json(json!({ "waypoints": [] }))
+        .await
+        .assert_status(429);
+}
+
+// Each scenario is its own `#[laravel::test]`, so `refresh_database` gives it an
+// isolated, migrated slot that rolls back when the test ends. No hand-written
+// cleanup is needed and the tests may run in parallel.
+
+#[laravel::test]
+async fn trip_registration_defaults_to_simulasi(app: Application) {
     let default = register_trip(&app, [0xC0; 16], None).await;
     assert_eq!(default["mode"], json!("SIMULASI"), "{default}");
     assert_eq!(count("trips").await, 1);
     let live_trip = register_trip(&app, [0xC1; 16], Some("LIVE")).await;
     assert_eq!(live_trip["mode"], json!("LIVE"), "{live_trip}");
     assert_eq!(count("trips").await, 2);
+}
 
-    // 2. Bundle ingest persists, dedups, and issues a custody receipt.
-    reset_db().await;
+#[laravel::test]
+async fn bundle_ingest_persists_dedups_and_issues_receipt(app: Application) {
     register_trip(&app, TRIP_ID, Some("LIVE")).await;
     let relay = P256TestSigner::generate().expect("p256 key");
     let cert = activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;
@@ -247,9 +239,10 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     );
     assert_eq!(count("presence_observations").await, 1);
     assert_eq!(count("custody_receipts").await, 1);
+}
 
-    // 3. Issued alerts are persisted and returned by the active-alert feed.
-    reset_db().await;
+#[laravel::test]
+async fn issued_alerts_persist_and_serve_ews_fragments(app: Application) {
     let issued = issue_alert(&app, "alert-live-1", "LIVE").await;
     assert_eq!(issued["ok"], json!(true), "{issued}");
     assert_eq!(count("signed_alerts").await, 1);
@@ -302,9 +295,10 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     issue_alert(&app, "alert-live-1", "LIVE").await;
     let again = app.get("/api/v1/gfc/alerts/alert-live-1/fragments").await.json();
     assert_eq!(again["count"], json!(7), "{again}");
+}
 
-    // 4. Admin routes require a token and keep a valid audit chain.
-    reset_db().await;
+#[laravel::test]
+async fn admin_routes_require_token_and_keep_audit_chain(app: Application) {
     app.post("/api/v1/gfc/alerts/issue")
         .json(alert_body("alert-no-token", "LIVE"))
         .await
@@ -325,9 +319,10 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
         audit["entries"].as_array().map(Vec::len).unwrap_or(0) >= 1,
         "an alert should append a transparency entry: {audit}"
     );
+}
 
-    // 5. Headcount isolates LIVE and SIMULASI, and defaults to SIMULASI.
-    reset_db().await;
+#[laravel::test]
+async fn headcount_isolates_modes_and_defaults_to_simulasi(app: Application) {
     let simulasi = app
         .post("/api/v1/gfc/headcount")
         .json(json!({ "mode": "SIMULASI", "waypoints": [] }))
@@ -350,9 +345,10 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
         .await
         .json();
     assert_eq!(default_headcount["mode"], json!("SIMULASI"), "{default_headcount}");
+}
 
-    // 6. Unactivated and revoked relays are rejected.
-    reset_db().await;
+#[laravel::test]
+async fn unactivated_and_revoked_relays_are_rejected(app: Application) {
     register_trip(&app, TRIP_ID, Some("LIVE")).await;
     let relay = P256TestSigner::generate().expect("p256 key");
 
@@ -391,9 +387,10 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
         "relay_signature": signature,
     });
     app.post("/api/v1/gfc/bundles").json(&body).await.assert_status(403);
+}
 
-    // 7. Sync requires a valid device signature.
-    reset_db().await;
+#[laravel::test]
+async fn sync_requires_valid_device_signature_and_serves_fragments(app: Application) {
     register_trip(&app, TRIP_ID, Some("SIMULASI")).await;
     let relay = P256TestSigner::generate().expect("p256 key");
     activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;

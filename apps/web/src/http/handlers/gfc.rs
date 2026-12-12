@@ -1126,6 +1126,8 @@ pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>,
         },
         "hazard_zones": hazard_zones,
         "regions": regions,
+        // The path-graph version is only known once a trail graph is released;
+        // until then the field is present but always null (see docs/contracts).
         "graph_version": serde_json::Value::Null,
     }))
 }
