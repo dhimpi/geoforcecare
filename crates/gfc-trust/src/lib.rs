@@ -49,6 +49,9 @@ pub enum TrustError {
 
     #[error("teks level atau rekomendasi MAGMA kosong")]
     EmptyAlertText,
+
+    #[error("kode gunung tidak valid (harus 3 byte ASCII huruf besar/angka)")]
+    InvalidVolcanoCode,
 }
 
 /// Menghitung SHA-256 32-byte secara deterministik.

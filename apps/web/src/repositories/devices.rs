@@ -24,8 +24,7 @@ pub async fn upsert_device(
     cert: &DeviceCert,
     trip_id: &[u8; 16],
 ) -> laravel::Result<()> {
-    let cert_json =
-        serde_json::to_value(cert).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let cert_json = serde_json::to_value(cert).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let cert_json = db::Json(cert_json);
     let device_bytes = device_id.as_slice();
     let trip_bytes = trip_id.as_slice();
@@ -65,10 +64,8 @@ pub async fn load_device(device_id: &[u8; 16]) -> laravel::Result<Option<DeviceR
 /// Marks a device as revoked so later ingests reject it.
 pub async fn revoke_device(device_id: &[u8; 16]) -> laravel::Result<()> {
     let device_bytes = device_id.as_slice();
-    db::query!(
-        "UPDATE devices SET revoked_at = NOW() WHERE id = {device_bytes} AND revoked_at IS NULL"
-    )
-    .update()
-    .await?;
+    db::query!("UPDATE devices SET revoked_at = NOW() WHERE id = {device_bytes} AND revoked_at IS NULL")
+        .update()
+        .await?;
     Ok(())
 }

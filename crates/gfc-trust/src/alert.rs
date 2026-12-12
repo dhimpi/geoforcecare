@@ -151,6 +151,146 @@ impl SignedAlert {
     }
 }
 
+/// Versi payload EWS ringkas (ADR-0005).
+pub const EWS_COMPACT_VERSION: u8 = 0x01;
+/// Panjang header payload EWS ringkas.
+pub const EWS_COMPACT_HEADER_LEN: usize = 13;
+/// Panjang tanda tangan Ed25519 pada payload ringkas.
+pub const EWS_ED25519_SIG_LEN: usize = 64;
+/// Panjang total payload EWS 77 byte (header + tanda tangan).
+pub const EWS_COMPACT_PAYLOAD_LEN: usize = EWS_COMPACT_HEADER_LEN + EWS_ED25519_SIG_LEN;
+
+const EWS_COMPACT_DOMAIN: &[u8] = b"GFC/v1/ews-compact";
+
+/// Header ringkas 13 byte yang ditandatangani otoritas (ADR-0005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EwsCompactHeader {
+    /// Mode peringatan (ikut ditandatangani).
+    pub mode: AlertMode,
+    /// Tiga byte ASCII huruf besar/angka, mis. `MAR`.
+    pub volcano_code: [u8; 3],
+    /// `SHA-256(canonical_bytes)[..8]` dari `SignedAlert`.
+    pub alert_ref: [u8; 8],
+}
+
+impl EwsCompactHeader {
+    /// Serialisasi header 13 byte.
+    #[must_use]
+    pub fn to_bytes(self) -> [u8; EWS_COMPACT_HEADER_LEN] {
+        let mut out = [0u8; EWS_COMPACT_HEADER_LEN];
+        out[0] = EWS_COMPACT_VERSION;
+        out[1] = self.mode.tag();
+        out[2..5].copy_from_slice(&self.volcano_code);
+        out[5..13].copy_from_slice(&self.alert_ref);
+        out
+    }
+
+    /// Parse header 13 byte, memvalidasi versi dan tag mode.
+    ///
+    /// # Errors
+    /// `invalid_key_material` bila versi atau tag mode tidak dikenal.
+    pub fn from_bytes(bytes: &[u8; EWS_COMPACT_HEADER_LEN]) -> Result<Self, TrustError> {
+        if bytes[0] != EWS_COMPACT_VERSION {
+            return Err(TrustError::InvalidKeyMaterial("ews compact version"));
+        }
+        let mode = match bytes[1] {
+            0x01 => AlertMode::Live,
+            0x02 => AlertMode::Simulasi,
+            _ => return Err(TrustError::InvalidKeyMaterial("ews compact mode tag")),
+        };
+        let mut volcano_code = [0u8; 3];
+        volcano_code.copy_from_slice(&bytes[2..5]);
+        let mut alert_ref = [0u8; 8];
+        alert_ref.copy_from_slice(&bytes[5..13]);
+        Ok(Self {
+            mode,
+            volcano_code,
+            alert_ref,
+        })
+    }
+}
+
+/// Validasi kode gunung menjadi 3 byte ASCII huruf besar/angka.
+fn volcano_code_bytes(code: &str) -> Result<[u8; 3], TrustError> {
+    let bytes = code.as_bytes();
+    if bytes.len() == 3
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        let mut out = [0u8; 3];
+        out.copy_from_slice(bytes);
+        Ok(out)
+    } else {
+        Err(TrustError::InvalidVolcanoCode)
+    }
+}
+
+impl SignedAlert {
+    /// Menurunkan header ringkas yang mengikat konten (ADR-0005).
+    ///
+    /// # Errors
+    /// `invalid_volcano_code` bila `volcano_code` bukan 3 byte ASCII besar/angka.
+    pub fn ews_compact_header(&self) -> Result<EwsCompactHeader, TrustError> {
+        let digest = crate::sha256_bytes(&self.canonical_bytes());
+        let mut alert_ref = [0u8; 8];
+        alert_ref.copy_from_slice(&digest[..8]);
+        Ok(EwsCompactHeader {
+            mode: self.mode,
+            volcano_code: volcano_code_bytes(&self.volcano_code)?,
+            alert_ref,
+        })
+    }
+
+    /// Membangun payload EWS 77 byte = header 13 byte ||
+    /// `Ed25519(signer)` atas `b"GFC/v1/ews-compact" || header`.
+    ///
+    /// # Errors
+    /// `invalid_volcano_code` atau kegagalan penandatanganan Ed25519.
+    pub fn ews_payload(
+        &self,
+        signer: &Ed25519Signer,
+    ) -> Result<[u8; EWS_COMPACT_PAYLOAD_LEN], TrustError> {
+        let header = self.ews_compact_header()?.to_bytes();
+        let mut message = Vec::with_capacity(EWS_COMPACT_DOMAIN.len() + EWS_COMPACT_HEADER_LEN);
+        message.extend_from_slice(EWS_COMPACT_DOMAIN);
+        message.extend_from_slice(&header);
+        let signature = signer.sign(&message)?;
+        let signature: [u8; EWS_ED25519_SIG_LEN] = signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| TrustError::InvalidSignature)?;
+        let mut payload = [0u8; EWS_COMPACT_PAYLOAD_LEN];
+        payload[..EWS_COMPACT_HEADER_LEN].copy_from_slice(&header);
+        payload[EWS_COMPACT_HEADER_LEN..].copy_from_slice(&signature);
+        Ok(payload)
+    }
+}
+
+/// Memverifikasi payload EWS 77 byte terhadap kunci otoritas dan mengembalikan
+/// header ringkas. Tanda tangan menutup domain + header (ADR-0005).
+///
+/// # Errors
+/// `invalid_key_material` untuk versi/tag mode tak dikenal, atau
+/// `invalid_signature` bila tanda tangan tidak sah.
+pub fn verify_ews_payload(
+    payload: &[u8; EWS_COMPACT_PAYLOAD_LEN],
+    authority_public_key: &[u8; ED25519_KEY_LEN],
+) -> Result<EwsCompactHeader, TrustError> {
+    let mut header_bytes = [0u8; EWS_COMPACT_HEADER_LEN];
+    header_bytes.copy_from_slice(&payload[..EWS_COMPACT_HEADER_LEN]);
+    let header = EwsCompactHeader::from_bytes(&header_bytes)?;
+    let mut message = Vec::with_capacity(EWS_COMPACT_DOMAIN.len() + EWS_COMPACT_HEADER_LEN);
+    message.extend_from_slice(EWS_COMPACT_DOMAIN);
+    message.extend_from_slice(&header_bytes);
+    verify_ed25519(
+        authority_public_key,
+        &message,
+        &payload[EWS_COMPACT_HEADER_LEN..],
+    )?;
+    Ok(header)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +348,58 @@ mod tests {
         assert!(matches!(
             sim_alert.verify(&signer.public_key(), AlertMode::Live, 1_796_860_500),
             Err(TrustError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn ews_compact_payload_binds_content_and_rejects_tampering() {
+        use sha2::{Digest, Sha256};
+
+        let signer = Ed25519Signer::from_seed([0x44; 32]).unwrap();
+        let alert = SignedAlert::sign(&signer, sample_draft(AlertMode::Live)).unwrap();
+
+        let payload = alert.ews_payload(&signer).unwrap();
+        assert_eq!(payload.len(), EWS_COMPACT_PAYLOAD_LEN);
+
+        let header = verify_ews_payload(&payload, &signer.public_key()).unwrap();
+        assert_eq!(header.mode, AlertMode::Live);
+        assert_eq!(&header.volcano_code, b"MAR");
+        let digest = Sha256::digest(alert.canonical_bytes());
+        assert_eq!(&header.alert_ref[..], &digest[..8]);
+
+        // Mengubah byte mode pada header memutus tanda tangan.
+        let mut tampered_mode = payload;
+        tampered_mode[1] = AlertMode::Simulasi.tag();
+        assert!(matches!(
+            verify_ews_payload(&tampered_mode, &signer.public_key()),
+            Err(TrustError::InvalidSignature)
+        ));
+
+        // Mengubah tanda tangan ditolak.
+        let mut tampered_sig = payload;
+        tampered_sig[EWS_COMPACT_PAYLOAD_LEN - 1] ^= 0x01;
+        assert!(matches!(
+            verify_ews_payload(&tampered_sig, &signer.public_key()),
+            Err(TrustError::InvalidSignature)
+        ));
+
+        // Kunci otoritas lain ditolak.
+        let other = Ed25519Signer::from_seed([0x55; 32]).unwrap();
+        assert!(matches!(
+            verify_ews_payload(&payload, &other.public_key()),
+            Err(TrustError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn ews_compact_header_rejects_malformed_volcano_code() {
+        let signer = Ed25519Signer::from_seed([0x66; 32]).unwrap();
+        let mut draft = sample_draft(AlertMode::Live);
+        draft.volcano_code = "marapi".to_owned();
+        let alert = SignedAlert::sign(&signer, draft).unwrap();
+        assert!(matches!(
+            alert.ews_compact_header(),
+            Err(TrustError::InvalidVolcanoCode)
         ));
     }
 }

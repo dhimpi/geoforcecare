@@ -27,6 +27,7 @@ pub fn routes(route: &mut Router) {
     route.post("/v1/gfc/alerts/issue", gfc::issue_alert);
     route.post("/v1/gfc/alerts/verify", gfc::verify_alert);
     route.get("/v1/gfc/alerts/active", gfc::active_alerts);
+    route.get("/v1/gfc/alerts/{id}/fragments", gfc::alert_fragments);
     route.post("/v1/gfc/devices/activate", gfc::activate_device);
     route
         .get("/v1/gfc/sync", gfc::sync)

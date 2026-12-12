@@ -9,6 +9,7 @@ Status: Diusulkan · Diterima · Digantikan oleh ADR-xxxx.
 | [0002](0002-lingkungan-pengembangan.md) | Lingkungan pengembangan: Linux/WSL2 untuk stack penuh | Diterima |
 | [0003](0003-api-magma.md) | API MAGMA: sumber resmi, autentikasi, kuota, konsekuensi desain | Diterima |
 | [0004](0004-pemakaian-magma.md) | Pemakaian data MAGMA: endpoint per fitur dan hubungannya dengan model | Diterima (ada butir terbuka) |
+| [0005](0005-ews-compact-payload.md) | Payload EWS ringkas 77 byte: header 13 byte + tanda tangan Ed25519 | Diterima |
 
 ## Pertanyaan terbuka (CLAUDE.md §17) — jawaban dicatat sebagai ADR baru
 

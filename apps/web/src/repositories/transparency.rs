@@ -12,21 +12,17 @@ struct EntryRow {
 
 /// Appends an event to the hash chain, reading the previous head from the DB so
 /// the chain survives restarts.
-pub async fn append(
-    event: &TransparencyEvent,
-    timestamp: u64,
-) -> laravel::Result<TransparencyEntry> {
+pub async fn append(event: &TransparencyEvent, timestamp: u64) -> laravel::Result<TransparencyEntry> {
     let count: i64 = db::query!("SELECT COUNT(*) FROM transparency_log")
         .scalar::<i64>()
         .await?
         .unwrap_or(0);
     let index = u64::try_from(count).unwrap_or(0);
 
-    let previous: Vec<u8> =
-        db::query!("SELECT entry_hash FROM transparency_log ORDER BY seq DESC LIMIT 1")
-            .scalar::<Vec<u8>>()
-            .await?
-            .unwrap_or_else(|| GENESIS_PREV_HASH.to_vec());
+    let previous: Vec<u8> = db::query!("SELECT entry_hash FROM transparency_log ORDER BY seq DESC LIMIT 1")
+        .scalar::<Vec<u8>>()
+        .await?
+        .unwrap_or_else(|| GENESIS_PREV_HASH.to_vec());
     let mut prev_hash = GENESIS_PREV_HASH;
     if previous.len() == prev_hash.len() {
         prev_hash.copy_from_slice(&previous);
@@ -41,8 +37,7 @@ pub async fn append(
         entry_hash,
     };
 
-    let value =
-        serde_json::to_value(&entry).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let value = serde_json::to_value(&entry).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let entry_json = db::Json(value);
     let prev_bytes = entry.prev_hash.as_slice();
     let hash_bytes = entry.entry_hash.as_slice();
@@ -92,8 +87,7 @@ pub async fn latest_revocation() -> laravel::Result<Option<RevocationList>> {
 /// Persists a signed revocation list. The DB trigger rejects non-monotonic
 /// versions, so callers must pass the next sequence number.
 pub async fn insert_revocation(list: &RevocationList) -> laravel::Result<()> {
-    let value =
-        serde_json::to_value(list).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let value = serde_json::to_value(list).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let revocation_json = db::Json(value);
     let signature = list.signature.as_slice();
     db::query!(

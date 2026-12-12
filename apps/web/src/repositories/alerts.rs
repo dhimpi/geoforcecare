@@ -14,8 +14,7 @@ pub struct AlertRow {
 /// Persists a signed alert. Re-issuing the same `alert_id` keeps the original
 /// signature so every client sees the same bytes.
 pub async fn insert_alert(signed: &SignedAlert) -> laravel::Result<()> {
-    let value =
-        serde_json::to_value(signed).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let value = serde_json::to_value(signed).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let signed_json = db::Json(value);
     let alert_id = signed.alert_id.as_str();
     let mode = signed.mode.as_str();
@@ -42,6 +41,52 @@ pub async fn insert_alert(signed: &SignedAlert) -> laravel::Result<()> {
     .insert()
     .await?;
     Ok(())
+}
+
+/// Persists the 7 compact-EWS BLE fragments (11 bytes each) for `alert_id` in the
+/// caller's transaction. Idempotent: re-issuing the same alert keeps the original
+/// bytes (`ON CONFLICT DO NOTHING`), so `/sync` and the EWS transmitter never have
+/// to recompute the compact payload.
+///
+/// # Errors
+/// Fails if a fragment is not exactly 11 bytes or the DB rejects the insert.
+pub async fn insert_fragments(
+    alert_id: &str,
+    fragments: &[[u8; gfc_protocol::EWS_FRAGMENT_LEN]],
+) -> laravel::Result<()> {
+    for (idx, fragment) in fragments.iter().enumerate() {
+        let frag_idx = i16::try_from(idx).map_err(|error| laravel::Error::msg(error.to_string()))?;
+        let payload = fragment.as_slice();
+        db::query!(
+            r#"
+            INSERT INTO alert_fragments (alert_id, frag_idx, payload)
+            VALUES ({alert_id}, {frag_idx}, {payload})
+            ON CONFLICT (alert_id, frag_idx) DO NOTHING
+            "#
+        )
+        .insert()
+        .await?;
+    }
+    Ok(())
+}
+
+/// Loads the compact-EWS fragments for `alert_id`, ordered `frag_idx 0..6`.
+pub async fn list_fragments(alert_id: &str) -> laravel::Result<Vec<Vec<u8>>> {
+    #[derive(Debug, FromRow)]
+    struct FragmentRow {
+        payload: Vec<u8>,
+    }
+    let rows = db::query!(
+        r#"
+        SELECT payload
+        FROM alert_fragments
+        WHERE alert_id = {alert_id}
+        ORDER BY frag_idx ASC
+        "#
+    )
+    .select_as::<FragmentRow>()
+    .await?;
+    Ok(rows.into_iter().map(|row| row.payload).collect())
 }
 
 /// Returns unexpired alerts for `mode`, optionally filtered by volcano code.

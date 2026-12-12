@@ -47,8 +47,7 @@ fn decode_seed(name: &str, raw: Option<&str>) -> laravel::Result<[u8; 32]> {
             "{name} must be set to a hex-encoded 32-byte Ed25519 seed"
         )));
     };
-    decode_hex32(raw.trim())
-        .ok_or_else(|| laravel::Error::msg(format!("{name} must be 64 hex characters")))
+    decode_hex32(raw.trim()).ok_or_else(|| laravel::Error::msg(format!("{name} must be 64 hex characters")))
 }
 
 fn decode_hex32(raw: &str) -> Option<[u8; 32]> {
@@ -56,7 +55,8 @@ fn decode_hex32(raw: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0u8; 32];
-    for (index, chunk) in raw.as_bytes().chunks_exact(2).enumerate() {
+    let (chunks, _) = raw.as_bytes().as_chunks::<2>();
+    for (index, chunk) in chunks.iter().enumerate() {
         let hi = hex_nibble(chunk[0])?;
         let lo = hex_nibble(chunk[1])?;
         out[index] = (hi << 4) | lo;

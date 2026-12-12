@@ -16,9 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gfc_ledger::ingest::compute_bundle_digest;
-use gfc_protocol::{
-    BeaconFields, ObservationRecord, derive_trip_keys, encode, epoch_of, minute_of,
-};
+use gfc_protocol::{BeaconFields, ObservationRecord, derive_trip_keys, encode, epoch_of, minute_of};
 use gfc_trust::cert::{DeviceCert, P256TestSigner};
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -43,6 +41,12 @@ fn hex(bytes: &[u8]) -> String {
         out.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap_or('0'));
     }
     out
+}
+
+fn unhex(raw: &str) -> Vec<u8> {
+    (0..raw.len() / 2)
+        .map(|i| u8::from_str_radix(&raw[2 * i..2 * i + 2], 16).expect("valid hex"))
+        .collect()
 }
 
 /// Serializes tests that share one PostgreSQL database, recovering from panics.
@@ -182,7 +186,7 @@ async fn issue_alert(app: &Application, alert_id: &str, mode: &str) -> Value {
     let response = app
         .post("/api/v1/gfc/alerts/issue")
         .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
-        .json(&alert_body(alert_id, mode))
+        .json(alert_body(alert_id, mode))
         .await;
     response.assert_status(200);
     response.json()
@@ -198,7 +202,12 @@ async fn the_api_reports_laravels_version(app: Application) {
 
 /// All PostgreSQL-backed scenarios, run sequentially on a single application and
 /// connection pool. `reset_db` empties the mutable tables before each scenario.
+///
+/// The guard is a plain `std::sync::Mutex` and is intentionally held across
+/// `await` points: it serializes every scenario against the one shared database.
+/// (An async mutex is unnecessary — there is no concurrent work inside a test.)
 #[laravel::test]
+#[allow(clippy::await_holding_lock)]
 async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     let _guard = db_lock();
 
@@ -256,27 +265,57 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     );
     let items = active["alerts"].as_array().expect("alerts array");
     assert!(
-        items
-            .iter()
-            .any(|item| item["alert_id"] == json!("alert-live-1")),
+        items.iter().any(|item| item["alert_id"] == json!("alert-live-1")),
         "issued alert appears in the active list: {active}"
     );
 
+    // 3b. Compact EWS fragments (ADR-0005) are stored on issue, served per alert,
+    // and reassemble into a 77-byte payload signed by the authority.
+    let fragments = issued["ews_fragments"].as_array().expect("fragments in issue response");
+    assert_eq!(fragments.len(), 7, "{issued}");
+    let alert_ref_hex = issued["ews_alert_ref"].as_str().expect("alert_ref hex");
+
+    let served = app.get("/api/v1/gfc/alerts/alert-live-1/fragments").await;
+    served.assert_status(200);
+    let served = served.json();
+    assert_eq!(served["count"], json!(7), "{served}");
+    assert_eq!(served["ews_alert_ref"], json!(alert_ref_hex), "{served}");
+
+    let mut payload = [0u8; 77];
+    for (idx, fragment) in fragments.iter().enumerate() {
+        let bytes = unhex(fragment.as_str().expect("fragment hex"));
+        payload[idx * 11..idx * 11 + 11].copy_from_slice(&bytes);
+    }
+    let signer_key: Vec<u8> = issued["signer_public_key"]
+        .as_array()
+        .expect("signer key")
+        .iter()
+        .map(|value| u8::try_from(value.as_u64().expect("byte")).expect("u8"))
+        .collect();
+    let signer_key: [u8; 32] = signer_key.as_slice().try_into().expect("32-byte key");
+    let header = gfc_trust::alert::verify_ews_payload(&payload, &signer_key)
+        .expect("compact payload verifies against authority key");
+    assert_eq!(header.mode, gfc_trust::alert::AlertMode::Live);
+    assert_eq!(&header.volcano_code, b"MAR");
+
+    // Re-issuing the same alert_id keeps exactly the original 7 fragments.
+    issue_alert(&app, "alert-live-1", "LIVE").await;
+    let again = app.get("/api/v1/gfc/alerts/alert-live-1/fragments").await.json();
+    assert_eq!(again["count"], json!(7), "{again}");
+
     // The live feed now serves the stored LIVE alert instead of "no data".
-    app.get("/api/v1/gfc/live/volcanoes")
-        .await
-        .assert_status(200);
+    app.get("/api/v1/gfc/live/volcanoes").await.assert_status(200);
 
     // 4. Admin routes require a token and keep a valid audit chain.
     reset_db().await;
     app.post("/api/v1/gfc/alerts/issue")
-        .json(&alert_body("alert-no-token", "LIVE"))
+        .json(alert_body("alert-no-token", "LIVE"))
         .await
         .assert_status(401);
 
     app.post("/api/v1/gfc/alerts/issue")
         .header("authorization", "Bearer wrong-token")
-        .json(&alert_body("alert-bad-token", "LIVE"))
+        .json(alert_body("alert-bad-token", "LIVE"))
         .await
         .assert_status(403);
 
@@ -294,7 +333,7 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     reset_db().await;
     let simulasi = app
         .post("/api/v1/gfc/headcount")
-        .json(&json!({ "mode": "SIMULASI", "waypoints": [] }))
+        .json(json!({ "mode": "SIMULASI", "waypoints": [] }))
         .await
         .json();
     assert_eq!(simulasi["mode"], json!("SIMULASI"), "{simulasi}");
@@ -302,7 +341,7 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
 
     let live = app
         .post("/api/v1/gfc/headcount")
-        .json(&json!({ "mode": "LIVE", "waypoints": [] }))
+        .json(json!({ "mode": "LIVE", "waypoints": [] }))
         .await
         .json();
     assert_eq!(live["mode"], json!("LIVE"), "{live}");
@@ -310,7 +349,7 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
 
     let default_headcount = app
         .post("/api/v1/gfc/headcount")
-        .json(&json!({ "waypoints": [] }))
+        .json(json!({ "waypoints": [] }))
         .await
         .json();
     assert_eq!(default_headcount["mode"], json!("SIMULASI"), "{default_headcount}");
@@ -332,10 +371,7 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
         "raw_records": raw.to_vec(),
         "relay_signature": signature,
     });
-    app.post("/api/v1/gfc/bundles")
-        .json(&body)
-        .await
-        .assert_status(403);
+    app.post("/api/v1/gfc/bundles").json(&body).await.assert_status(403);
 
     // Publishing a revocation that names the device blocks later bundles.
     let revoke = json!({
@@ -357,10 +393,7 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
         "raw_records": later.to_vec(),
         "relay_signature": signature,
     });
-    app.post("/api/v1/gfc/bundles")
-        .json(&body)
-        .await
-        .assert_status(403);
+    app.post("/api/v1/gfc/bundles").json(&body).await.assert_status(403);
 
     // 7. Sync requires a valid device signature.
     reset_db().await;
@@ -369,9 +402,7 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;
 
     // No signature headers → unauthorized.
-    app.get("/api/v1/gfc/sync?mode=SIMULASI")
-        .await
-        .assert_status(401);
+    app.get("/api/v1/gfc/sync?mode=SIMULASI").await.assert_status(401);
 
     let timestamp = now_secs();
     let mut message = Vec::new();
@@ -390,6 +421,22 @@ async fn gfc_api_persists_to_postgres_and_enforces_trust(app: Application) {
     assert_eq!(body["ok"], json!(true), "{body}");
     assert_eq!(body["mode"], json!("SIMULASI"), "{body}");
     assert!(body["server_time"].as_u64().is_some(), "{body}");
+
+    // A SIMULASI alert appears in sync with its 7 compact-EWS fragments.
+    issue_alert(&app, "alert-sim-sync", "SIMULASI").await;
+    let synced = app
+        .get("/api/v1/gfc/sync?mode=SIMULASI")
+        .header("x-gfc-device-id", hex(&DEVICE_ID))
+        .header("x-gfc-timestamp", timestamp.to_string())
+        .header("x-gfc-signature", hex(&signature))
+        .await
+        .json();
+    assert_eq!(synced["ok"], json!(true), "{synced}");
+    assert_eq!(
+        synced["alerts"][0]["ews_fragments"].as_array().map(Vec::len),
+        Some(7),
+        "{synced}"
+    );
 
     // 8. Live feed reports no data instead of fabricating when empty.
     reset_db().await;

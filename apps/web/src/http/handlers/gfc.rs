@@ -14,13 +14,11 @@ use gfc_exposure::route::check_route_exposure;
 use gfc_exposure::zone::OfficialZone;
 use gfc_exposure::{LatLon, OperationalMode};
 use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex};
-use gfc_protocol::{derive_trip_keys, epoch_of, reassemble_ews_fragments};
+use gfc_protocol::{derive_trip_keys, epoch_of, reassemble_ews_fragments, split_ews_payload};
 use gfc_trust::alert::{AlertMode, SignedAlert, UnsignedAlert};
 use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN};
 use gfc_trust::revocation::RevocationList;
-use gfc_trust::transparency::{
-    GENESIS_PREV_HASH, SignedTreeHead, TransparencyEvent, verify_chain,
-};
+use gfc_trust::transparency::{GENESIS_PREV_HASH, SignedTreeHead, TransparencyEvent, verify_chain};
 use laravel::db;
 use laravel::prelude::*;
 use serde::Serialize;
@@ -42,10 +40,7 @@ fn ok_json(value: serde_json::Value) -> ApiResponse {
 }
 
 fn err_json(status: StatusCode, message: impl Into<String>) -> ApiResponse {
-    (
-        status,
-        Json(json!({ "ok": false, "error": message.into() })),
-    )
+    (status, Json(json!({ "ok": false, "error": message.into() })))
 }
 
 fn now_secs() -> u64 {
@@ -79,7 +74,8 @@ fn decode_hex(raw: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.as_bytes().chunks_exact(2) {
+    let (pairs, _) = raw.as_bytes().as_chunks::<2>();
+    for pair in pairs {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push((hi << 4) | lo);
@@ -211,15 +207,14 @@ pub async fn status() -> Json<serde_json::Value> {
         Err(_) => -1,
     };
     let now_i64 = i64::try_from(now_secs()).unwrap_or(i64::MAX);
-    let active_alerts = match db::query!(
-        "SELECT COUNT(*) FROM signed_alerts WHERE (gfc_signed_at + ttl_secs) >= {now_i64}"
-    )
-    .scalar::<i64>()
-    .await
-    {
-        Ok(value) => value.unwrap_or(0),
-        Err(_) => -1,
-    };
+    let active_alerts =
+        match db::query!("SELECT COUNT(*) FROM signed_alerts WHERE (gfc_signed_at + ttl_secs) >= {now_i64}")
+            .scalar::<i64>()
+            .await
+        {
+            Ok(value) => value.unwrap_or(0),
+            Err(_) => -1,
+        };
 
     Json(json!({
         "service": "geoforcecare-backend",
@@ -379,9 +374,7 @@ pub struct TripRegisterHttpRequest {
     pub mountain_id: Option<String>,
 }
 
-pub async fn register_trip(
-    Json(payload): Json<TripRegisterHttpRequest>,
-) -> (StatusCode, Json<serde_json::Value>) {
+pub async fn register_trip(Json(payload): Json<TripRegisterHttpRequest>) -> (StatusCode, Json<serde_json::Value>) {
     let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
         return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
     };
@@ -448,9 +441,7 @@ pub struct EwsReassembleRequest {
     pub fragments: Vec<Vec<u8>>,
 }
 
-async fn build_trip_index(
-    now: u64,
-) -> laravel::Result<(TripIndex, HashMap<[u8; 16], OperationalMode>)> {
+async fn build_trip_index(now: u64) -> laravel::Result<(TripIndex, HashMap<[u8; 16], OperationalMode>)> {
     let trips = trips::load_trips().await?;
     let now_epoch = epoch_of(now);
     let mut index = TripIndex::new();
@@ -492,10 +483,7 @@ fn parse_cert_device_id(raw: &str) -> Option<[u8; 16]> {
     Some(cert.device_id)
 }
 
-pub async fn ingest_bundle(
-    anchors: Inject<TrustAnchors>,
-    Json(payload): Json<BundleIngestHttpRequest>,
-) -> ApiResponse {
+pub async fn ingest_bundle(anchors: Inject<TrustAnchors>, Json(payload): Json<BundleIngestHttpRequest>) -> ApiResponse {
     let Some(device_id) = parse_cert_device_id(&payload.relay_cert_json) else {
         return err_json(StatusCode::BAD_REQUEST, "invalid relay_cert_json");
     };
@@ -557,10 +545,7 @@ pub async fn ingest_bundle(
         match bundle_mode {
             None => bundle_mode = Some(mode),
             Some(existing) if existing != mode => {
-                return err_json(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "bundle mixes LIVE and SIMULASI trips",
-                );
+                return err_json(StatusCode::UNPROCESSABLE_ENTITY, "bundle mixes LIVE and SIMULASI trips");
             }
             _ => {}
         }
@@ -575,14 +560,7 @@ pub async fn ingest_bundle(
     let accepted_count = u64::try_from(accepted.len()).unwrap_or(u64::MAX);
 
     let inserted = match db::transaction(async |_tx| {
-        observations::persist_bundle(
-            mode,
-            &accepted,
-            &result.rejected,
-            &result.receipt,
-            payload.batch_seq,
-        )
-        .await
+        observations::persist_bundle(mode, &accepted, &result.rejected, &result.receipt, payload.batch_seq).await
     })
     .await
     {
@@ -673,9 +651,7 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> Api
     let draft = UnsignedAlert {
         alert_id: payload.alert_id,
         mode,
-        source: payload
-            .source
-            .unwrap_or_else(|| "MAGMA Indonesia, PVMBG".to_owned()),
+        source: payload.source.unwrap_or_else(|| "MAGMA Indonesia, PVMBG".to_owned()),
         volcano_code: payload.volcano_code,
         level_text: payload.level_text,
         recommendation_text: payload.recommendation_text,
@@ -692,6 +668,18 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> Api
     };
     let signed_alert_json = match serde_json::to_string(&signed) {
         Ok(serialized) => serialized,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+
+    // Payload EWS ringkas 77 byte (ADR-0005) dipecah menjadi 7 fragmen 11 byte.
+    // Ditandatangani otoritas yang sama dengan `SignedAlert`; fragmen disimpan
+    // sekali sehingga `/sync` dan pemancar EWS tidak menghitung ulang.
+    let ews_payload = match signed.ews_payload(&anchors.receipt_signer) {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
+    };
+    let ews_fragments = match split_ews_payload(&ews_payload) {
+        Ok(fragments) => fragments,
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
 
@@ -717,9 +705,9 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> Api
 
     let outcome = db::transaction(async |_tx| {
         alerts::insert_alert(&signed).await?;
+        alerts::insert_fragments(&alert_id, &ews_fragments).await?;
         transparency::append(&event, now).await?;
-        audits::insert_audit("admin", "alert.issue", mode_label, Some(&alert_id), audit_details)
-            .await?;
+        audits::insert_audit("admin", "alert.issue", mode_label, Some(&alert_id), audit_details).await?;
         Ok::<(), laravel::Error>(())
     })
     .await;
@@ -727,21 +715,26 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, request: Request) -> Api
         return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
 
-    let active_alert_count = match db::query!(
-        "SELECT COUNT(*) FROM signed_alerts WHERE (gfc_signed_at + ttl_secs) >= {now}"
-    )
-    .scalar::<i64>()
-    .await
-    {
-        Ok(value) => value.unwrap_or(0),
-        Err(_) => -1,
-    };
+    let active_alert_count =
+        match db::query!("SELECT COUNT(*) FROM signed_alerts WHERE (gfc_signed_at + ttl_secs) >= {now}")
+            .scalar::<i64>()
+            .await
+        {
+            Ok(value) => value.unwrap_or(0),
+            Err(_) => -1,
+        };
+
+    let fragments_hex: Vec<String> = ews_fragments.iter().map(|f| encode_hex(f)).collect();
+    let alert_ref = ews_payload[5..13].to_vec();
 
     ok_json(json!({
         "ok": true,
         "signed_alert": signed,
         "signed_alert_json": signed_alert_json,
         "signer_public_key": anchors.receipt_signer.public_key().to_vec(),
+        "ews_payload_hex": encode_hex(&ews_payload),
+        "ews_fragments": fragments_hex,
+        "ews_alert_ref": encode_hex(&alert_ref),
         "active_alert_count": active_alert_count,
     }))
 }
@@ -830,24 +823,31 @@ pub async fn active_alerts(
         }
     };
 
-    let items: Vec<serde_json::Value> = stored
-        .iter()
-        .map(|alert| {
-            let signed_alert_json = serde_json::to_string(alert).unwrap_or_default();
-            json!({
-                "alert_id": alert.alert_id,
-                "mode": alert.mode,
-                "source": alert.source,
-                "volcano_code": alert.volcano_code,
-                "level_text": alert.level_text,
-                "recommendation_text": alert.recommendation_text,
-                "zone_ref": alert.zone_ref,
-                "expires_at": alert.gfc_signed_at.saturating_add(alert.ttl_secs),
-                "signed_alert": alert,
-                "signed_alert_json": signed_alert_json,
-            })
-        })
-        .collect();
+    let mut items: Vec<serde_json::Value> = Vec::with_capacity(stored.len());
+    for alert in &stored {
+        let fragments = match alerts::list_fragments(&alert.alert_id).await {
+            Ok(fragments) => fragments,
+            Err(error) => {
+                return Json(json!({ "ok": false, "error": error.to_string() }));
+            }
+        };
+        let fragments_hex: Vec<String> = fragments.iter().map(|f| encode_hex(f)).collect();
+        let signed_alert_json = serde_json::to_string(alert).unwrap_or_default();
+        items.push(json!({
+            "alert_id": alert.alert_id,
+            "mode": alert.mode,
+            "source": alert.source,
+            "volcano_code": alert.volcano_code,
+            "level_text": alert.level_text,
+            "recommendation_text": alert.recommendation_text,
+            "zone_ref": alert.zone_ref,
+            "expires_at": alert.gfc_signed_at.saturating_add(alert.ttl_secs),
+            "signed_alert": alert,
+            "signed_alert_json": signed_alert_json,
+            "ews_fragments": fragments_hex,
+            "ews_fragment_len": gfc_protocol::EWS_FRAGMENT_LEN,
+        }));
+    }
 
     Json(json!({
         "ok": true,
@@ -856,6 +856,37 @@ pub async fn active_alerts(
         "signer_public_key": anchors.receipt_signer.public_key().to_vec(),
         "count": items.len(),
         "alerts": items,
+    }))
+}
+
+/// `GET /v1/gfc/alerts/{id}/fragments` — returns the 7 stored compact-EWS
+/// fragments for a signed alert, plus the reassembled 77-byte payload, so an
+/// offline relay can transmit or verify without recomputing anything.
+pub async fn alert_fragments(request: Request) -> ApiResponse {
+    let alert_id: String = match request.route_as("id") {
+        Ok(alert_id) => alert_id,
+        Err(error) => return err_json(StatusCode::NOT_FOUND, error.to_string()),
+    };
+    let fragments = match alerts::list_fragments(&alert_id).await {
+        Ok(fragments) => fragments,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    if fragments.is_empty() {
+        return err_json(StatusCode::NOT_FOUND, "no fragments stored for alert_id");
+    }
+    let payload = match reassemble_ews_fragments(&fragments) {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let fragments_hex: Vec<String> = fragments.iter().map(|f| encode_hex(f)).collect();
+    ok_json(json!({
+        "ok": true,
+        "alert_id": alert_id,
+        "count": fragments.len(),
+        "fragment_len": gfc_protocol::EWS_FRAGMENT_LEN,
+        "fragments": fragments_hex,
+        "ews_payload_hex": encode_hex(&payload),
+        "ews_alert_ref": encode_hex(&payload[5..13]),
     }))
 }
 
@@ -869,10 +900,7 @@ pub struct DeviceActivateRequest {
     pub kind: Option<String>,
 }
 
-pub async fn activate_device(
-    anchors: Inject<TrustAnchors>,
-    Json(payload): Json<DeviceActivateRequest>,
-) -> ApiResponse {
+pub async fn activate_device(anchors: Inject<TrustAnchors>, Json(payload): Json<DeviceActivateRequest>) -> ApiResponse {
     let Ok(trip_id) = <[u8; 16]>::try_from(payload.trip_id.as_slice()) else {
         return err_json(StatusCode::BAD_REQUEST, "trip_id must be exactly 16 bytes");
     };
@@ -883,10 +911,7 @@ pub async fn activate_device(
     match trips::load_trip(&trip_id).await {
         Ok(Some(_)) => {}
         Ok(None) => {
-            return err_json(
-                StatusCode::NOT_FOUND,
-                "trip is not registered or has been revoked",
-            );
+            return err_json(StatusCode::NOT_FOUND, "trip is not registered or has been revoked");
         }
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
@@ -926,14 +951,7 @@ pub async fn activate_device(
     let outcome = db::transaction(async |_tx| {
         devices::upsert_device(&device_id, kind, &public_key, &cert, &trip_id).await?;
         transparency::append(&event, now).await?;
-        audits::insert_audit(
-            "admin",
-            "device.activate",
-            "SYSTEM",
-            Some(&audit_target),
-            audit_details,
-        )
-        .await?;
+        audits::insert_audit("admin", "device.activate", "SYSTEM", Some(&audit_target), audit_details).await?;
         Ok::<(), laravel::Error>(())
     })
     .await;
@@ -957,11 +975,7 @@ pub struct SyncQuery {
     pub volcano_code: Option<String>,
 }
 
-pub async fn sync(
-    anchors: Inject<TrustAnchors>,
-    Query(query): Query<SyncQuery>,
-    request: Request,
-) -> ApiResponse {
+pub async fn sync(anchors: Inject<TrustAnchors>, Query(query): Query<SyncQuery>, request: Request) -> ApiResponse {
     let Some(device_id_hex) = request.header("x-gfc-device-id") else {
         return err_json(StatusCode::UNAUTHORIZED, "missing X-GFC-Device-Id header");
     };
@@ -989,10 +1003,7 @@ pub async fn sync(
 
     let now = now_secs();
     if timestamp.abs_diff(now) > MAX_SYNC_SKEW_SECS {
-        return err_json(
-            StatusCode::UNAUTHORIZED,
-            "X-GFC-Timestamp is outside the allowed skew",
-        );
+        return err_json(StatusCode::UNAUTHORIZED, "X-GFC-Timestamp is outside the allowed skew");
     }
 
     let device = match devices::load_device(&device_id).await {
@@ -1015,11 +1026,7 @@ pub async fn sync(
     message.extend_from_slice(b"GFC/v1/sync");
     message.extend_from_slice(&device_id);
     message.extend_from_slice(&timestamp.to_be_bytes());
-    if device
-        .cert_json
-        .verify_device_signature(&message, &signature)
-        .is_err()
-    {
+    if device.cert_json.verify_device_signature(&message, &signature).is_err() {
         return err_json(StatusCode::UNAUTHORIZED, "invalid device signature");
     }
 
@@ -1050,11 +1057,31 @@ pub async fn sync(
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
 
+    // Setiap peringatan aktif menyertakan 7 fragmen EWS ringkas (ADR-0005) yang
+    // tersimpan, agar klien offline cukup merakit 77 byte tanpa menghitung ulang.
+    let mut alert_items = Vec::with_capacity(active.len());
+    for alert in active {
+        let fragments = match alerts::list_fragments(&alert.alert_id).await {
+            Ok(fragments) => fragments,
+            Err(error) => {
+                return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            }
+        };
+        let fragments_hex: Vec<String> = fragments.iter().map(|f| encode_hex(f)).collect();
+        let signed_alert_json = serde_json::to_string(&alert).unwrap_or_default();
+        alert_items.push(json!({
+            "signed_alert": alert,
+            "signed_alert_json": signed_alert_json,
+            "ews_fragments": fragments_hex,
+            "ews_fragment_len": gfc_protocol::EWS_FRAGMENT_LEN,
+        }));
+    }
+
     ok_json(json!({
         "ok": true,
         "mode": mode,
         "server_time": now,
-        "alerts": active,
+        "alerts": alert_items,
         "revocation": revoked,
         "zones": stored_zones,
         "graph_version": serde_json::Value::Null,
@@ -1091,10 +1118,7 @@ pub async fn live_volcanoes() -> ApiResponse {
     };
 
     if rows.is_empty() {
-        return err_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "data MAGMA belum tersedia",
-        );
+        return err_json(StatusCode::SERVICE_UNAVAILABLE, "data MAGMA belum tersedia");
     }
 
     let now = now_secs();
@@ -1130,9 +1154,7 @@ pub async fn audit_log(anchors: Inject<TrustAnchors>) -> ApiResponse {
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
     let now = now_secs();
-    let head_hash = entries
-        .last()
-        .map_or(GENESIS_PREV_HASH, |entry| entry.entry_hash);
+    let head_hash = entries.last().map_or(GENESIS_PREV_HASH, |entry| entry.entry_hash);
     let tree_size = u64::try_from(entries.len()).unwrap_or(u64::MAX);
     let mut sth = SignedTreeHead {
         tree_size,
@@ -1183,10 +1205,7 @@ pub struct RevocationPublishRequest {
     pub revoked_trip_ids: Vec<String>,
 }
 
-pub async fn publish_revocation(
-    anchors: Inject<TrustAnchors>,
-    request: Request,
-) -> ApiResponse {
+pub async fn publish_revocation(anchors: Inject<TrustAnchors>, request: Request) -> ApiResponse {
     if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
         return response;
     }
@@ -1198,49 +1217,35 @@ pub async fn publish_revocation(
     let mut device_ids = BTreeSet::new();
     for raw in &payload.revoked_device_ids {
         let Some(bytes) = decode_hex(raw) else {
-            return err_json(
-                StatusCode::BAD_REQUEST,
-                "revoked_device_ids entries must be hex",
-            );
+            return err_json(StatusCode::BAD_REQUEST, "revoked_device_ids entries must be hex");
         };
         match <[u8; 16]>::try_from(bytes.as_slice()) {
             Ok(id) => {
                 device_ids.insert(id);
             }
             Err(_) => {
-                return err_json(
-                    StatusCode::BAD_REQUEST,
-                    "each revoked device id must be 16 bytes",
-                );
+                return err_json(StatusCode::BAD_REQUEST, "each revoked device id must be 16 bytes");
             }
         }
     }
     let mut trip_ids = BTreeSet::new();
     for raw in &payload.revoked_trip_ids {
         let Some(bytes) = decode_hex(raw) else {
-            return err_json(
-                StatusCode::BAD_REQUEST,
-                "revoked_trip_ids entries must be hex",
-            );
+            return err_json(StatusCode::BAD_REQUEST, "revoked_trip_ids entries must be hex");
         };
         match <[u8; 16]>::try_from(bytes.as_slice()) {
             Ok(id) => {
                 trip_ids.insert(id);
             }
             Err(_) => {
-                return err_json(
-                    StatusCode::BAD_REQUEST,
-                    "each revoked trip id must be 16 bytes",
-                );
+                return err_json(StatusCode::BAD_REQUEST, "each revoked trip id must be 16 bytes");
             }
         }
     }
 
-    let current_version = match db::query!(
-        "SELECT COALESCE(MAX(version), 0) AS max_version FROM revocation_lists"
-    )
-    .scalar::<i64>()
-    .await
+    let current_version = match db::query!("SELECT COALESCE(MAX(version), 0) AS max_version FROM revocation_lists")
+        .scalar::<i64>()
+        .await
     {
         Ok(value) => value.unwrap_or(0),
         Err(error) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),

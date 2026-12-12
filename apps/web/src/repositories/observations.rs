@@ -93,8 +93,7 @@ pub async fn persist_bundle(
         .await?;
     }
 
-    let receipt_json =
-        serde_json::to_value(receipt).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let receipt_json = serde_json::to_value(receipt).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let receipt_json = db::Json(receipt_json);
     let relay_id = receipt.relay_device_id.as_slice();
     let merkle_root = receipt.merkle_root.as_slice();

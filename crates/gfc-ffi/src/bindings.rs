@@ -7,7 +7,7 @@ use std::sync::{Arc, RwLock};
 use gfc_ledger::ingest::compute_bundle_digest;
 use gfc_protocol as proto;
 use gfc_trust::TrustError;
-use gfc_trust::alert::{AlertMode, SignedAlert};
+use gfc_trust::alert::{AlertMode, EWS_COMPACT_PAYLOAD_LEN, SignedAlert, verify_ews_payload};
 use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN, RegionKeyCert};
 use gfc_trust::revocation::{RevocationList, RevocationState};
 use zeroize::Zeroizing;
@@ -62,6 +62,7 @@ fn trust_error_code(err: &TrustError) -> &'static str {
         TrustError::StaleRevocationSequence { .. } => "downgrade",
         TrustError::BrokenTransparencyChain { .. } => "broken_transparency_chain",
         TrustError::EmptyAlertText => "empty_alert_text",
+        TrustError::InvalidVolcanoCode => "invalid_volcano_code",
     }
 }
 
@@ -539,6 +540,13 @@ pub fn bundle_signing_payload(
             ),
         });
     }
+    // Setiap rekaman 27 byte wajib lolos `ObservationRecord::parse` sebelum
+    // digest dihitung, agar perangkat menolak bundel yang pasti akan ditolak
+    // server (koordinat di luar rentang, dsb.) — bukan hanya panjang total.
+    let (chunks, _) = raw_records.as_chunks::<{ proto::OBSERVATION_RECORD_LEN }>();
+    for chunk in chunks {
+        proto::ObservationRecord::parse(chunk)?;
+    }
     Ok(compute_bundle_digest(&dev_id, batch_seq, &raw_records).to_vec())
 }
 
@@ -584,6 +592,68 @@ pub fn split_ews_payload(payload: Vec<u8>) -> Result<Vec<Vec<u8>>, GfcError> {
 pub fn reassemble_ews_payload(fragments: Vec<Vec<u8>>) -> Result<Vec<u8>, GfcError> {
     let payload = proto::reassemble_ews_fragments(&fragments)?;
     Ok(payload.to_vec())
+}
+
+/// Hasil dekode payload EWS ringkas 77 byte setelah tanda tangan header terverifikasi.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EwsVerdictRecord {
+    /// `LIVE` atau `SIMULASI` (ikut ditandatangani).
+    pub mode: String,
+    /// Kode gunung 3 byte ASCII huruf besar/angka.
+    pub volcano_code: String,
+    /// `SHA-256(SignedAlert::canonical_bytes())[..8]` yang diikat tanda tangan header.
+    pub alert_ref: Vec<u8>,
+}
+
+/// Memverifikasi payload EWS ringkas 77 byte terhadap akar kepercayaan perangkat:
+/// sertifikat wilayah harus berantai ke `TrustStore` (kunci akar terpin) dan tanda
+/// tangan header Ed25519 (otoritas wilayah) harus sah.
+///
+/// # Errors
+/// `invalid_length`, `bad_signature`, `expired`, `not_yet_valid`, atau `invalid_json`.
+#[uniffi::export]
+pub fn verify_ews_payload_ffi(
+    store: &TrustStore,
+    region_cert_json: String,
+    payload: Vec<u8>,
+    now_unix: u64,
+) -> Result<EwsVerdictRecord, GfcError> {
+    let region_cert: RegionKeyCert =
+        serde_json::from_str(&region_cert_json).map_err(|err| GfcError::InvalidInput {
+            code: "invalid_json".to_owned(),
+            message: format!("invalid region_cert_json: {err}"),
+        })?;
+    region_cert.verify(&store.root_public_key, now_unix)?;
+    let payload = fixed::<EWS_COMPACT_PAYLOAD_LEN>(&payload)?;
+    let header = verify_ews_payload(&payload, &region_cert.region_public_key)?;
+    Ok(EwsVerdictRecord {
+        mode: header.mode.as_str().to_owned(),
+        volcano_code: String::from_utf8(header.volcano_code.to_vec()).map_err(|_| {
+            GfcError::InvalidInput {
+                code: "invalid_volcano_code".to_owned(),
+                message: "volcano_code is not ASCII".to_owned(),
+            }
+        })?,
+        alert_ref: header.alert_ref.to_vec(),
+    })
+}
+
+/// Menghitung `alert_ref = SHA-256(SignedAlert::canonical_bytes())[..8]` dari JSON
+/// `SignedAlert`, memakai **implementasi Rust yang sama** dengan `ews_payload`.
+/// Perangkat wajib memakai fungsi ini — bukan menyalin ulang encoding kanonik —
+/// agar `alert_ref` identik byte-per-byte dengan yang ditandatangani server dan
+/// bisa dipakai memetakan payload ringkas ke `SignedAlert` penuh di cache.
+///
+/// # Errors
+/// `invalid_json` bila JSON tidak valid, atau `invalid_volcano_code`.
+#[uniffi::export]
+pub fn alert_compact_ref(signed_alert_json: String) -> Result<Vec<u8>, GfcError> {
+    let alert: SignedAlert =
+        serde_json::from_str(&signed_alert_json).map_err(|err| GfcError::InvalidInput {
+            code: "invalid_json".to_owned(),
+            message: format!("invalid signed_alert_json: {err}"),
+        })?;
+    Ok(alert.ews_compact_header()?.alert_ref.to_vec())
 }
 
 #[cfg(test)]
@@ -774,6 +844,103 @@ mod tests {
         .err()
         .unwrap();
         assert!(matches!(sig_err, GfcError::Trust { ref code, .. } if code == "bad_signature"));
+    }
+
+    #[test]
+    fn ews_payload_verifies_against_trust_store_and_alert_ref_matches() {
+        let root = Ed25519Signer::from_seed([0x11; 32]).unwrap();
+        let region = Ed25519Signer::from_seed([0x22; 32]).unwrap();
+        let region_cert = RegionKeyCert::issue(
+            &root,
+            "tn-semeru",
+            region.public_key(),
+            1_000,
+            9_000_000_000,
+        )
+        .unwrap();
+
+        let draft = UnsignedAlert {
+            alert_id: "alert-mar-ews-01".to_owned(),
+            mode: AlertMode::Live,
+            source: "MAGMA Indonesia, PVMBG".to_owned(),
+            volcano_code: "MAR".to_owned(),
+            level_text: "Level III (Siaga)".to_owned(),
+            recommendation_text: "Radius 3 km dari Kawah Verbeek.".to_owned(),
+            magma_published_at: 1_796_860_000,
+            gfc_fetched_at: 1_796_860_005,
+            gfc_signed_at: 1_796_860_010,
+            ttl_secs: 900,
+            zone_ref: "marapi-3km".to_owned(),
+        };
+        let signed = SignedAlert::sign(&region, draft).unwrap();
+        let payload = signed.ews_payload(&region).unwrap();
+        assert_eq!(payload.len(), EWS_COMPACT_PAYLOAD_LEN);
+
+        let store = TrustStore::new(root.public_key().to_vec()).unwrap();
+        let verdict = verify_ews_payload_ffi(
+            &store,
+            serde_json::to_string(&region_cert).unwrap(),
+            payload.to_vec(),
+            2_000,
+        )
+        .unwrap();
+        assert_eq!(verdict.mode, "LIVE");
+        assert_eq!(verdict.volcano_code, "MAR");
+
+        // alert_compact_ref identik dengan alert_ref di header yang ditandatangani.
+        let signed_json = serde_json::to_string(&signed).unwrap();
+        assert_eq!(
+            alert_compact_ref(signed_json.clone()).unwrap(),
+            verdict.alert_ref
+        );
+
+        // Byte mode diubah -> tanda tangan header putus.
+        let mut tampered = payload;
+        tampered[1] = 0x02; // tag SIMULASI
+        let err = verify_ews_payload_ffi(
+            &store,
+            serde_json::to_string(&region_cert).unwrap(),
+            tampered.to_vec(),
+            2_000,
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(err, GfcError::Trust { ref code, .. } if code == "bad_signature"));
+
+        // Kunci wilayah lain (bukan yang disertifikasi root) ditolak.
+        let other_region = Ed25519Signer::from_seed([0x33; 32]).unwrap();
+        let other_cert = RegionKeyCert::issue(
+            &root,
+            "tn-other",
+            other_region.public_key(),
+            1_000,
+            9_000_000_000,
+        )
+        .unwrap();
+        let err2 = verify_ews_payload_ffi(
+            &store,
+            serde_json::to_string(&other_cert).unwrap(),
+            payload.to_vec(),
+            2_000,
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(err2, GfcError::Trust { ref code, .. } if code == "bad_signature"));
+        let _ = signed_json;
+    }
+
+    #[test]
+    fn bundle_signing_payload_rejects_record_with_out_of_range_coordinate() {
+        // 27 byte dengan rx_lat_e7 di luar ±90e7 -> ObservationRecord::parse menolak.
+        let mut raw = vec![0u8; 27];
+        raw[0] = 0x01;
+        // rx_time (4) + rx_lat_e7 (4, big-endian) di offset 13..21
+        raw[13..17].copy_from_slice(&1_796_860_100u32.to_be_bytes());
+        raw[17..21].copy_from_slice(&900_000_001i32.to_be_bytes());
+        let err = bundle_signing_payload(vec![0xD9; 16], 1, raw)
+            .err()
+            .unwrap();
+        assert!(matches!(err, GfcError::Protocol { .. }));
     }
 
     #[test]
