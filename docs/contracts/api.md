@@ -96,3 +96,24 @@ selalu `[]`, tidak pernah `null` atau dihilangkan.
   (status `revoked` di DB, atau cocok dengan `revoked_device_ids` /
   `revoked_trip_ids` pada daftar revokasi terbaru) — bukan dari parameter bebas.
   Perangkat tercabut tetap menerima `200` agar mengetahui status kepercayaannya.
+
+## `GET /api/v1/gfc/live/status`
+
+Status MAGMA **apa adanya** untuk halaman Live, dibaca dari `MagmaHub` (cache
+worker MAGMA, ADR-0004). Publik, tanpa autentikasi.
+
+- `503` + `{"ok":false,"error":"data MAGMA belum tersedia"}` selama belum ada
+  jawaban pertama. Tidak pernah mengarang data.
+- `200` memuat `ok`, `mode` (`LIVE`|`SIMULASI`), `source`
+  ("MAGMA Indonesia, PVMBG"), `disclaimer` ("Bukan kanal peringatan resmi
+  PVMBG"), `fetched_at`, `stale`, `stale_label` ("mungkin tidak terkini" bila
+  basi), `recommendations` (waktu ambil + tanda basi VAR), dan `volcanoes`
+  (level/rekomendasi verbatim per gunung).
+- Bukti otomatis: `apps/web/tests/live_status.rs`.
+- Skema mesin: `apps/web/openapi.yaml` (`/v1/gfc/live/status`).
+
+### Perubahan kontrak
+
+`GET /api/v1/gfc/live/volcanoes` **dihapus** dan digantikan endpoint di atas
+agar hanya ada satu sumber status LIVE. Frontend dan worker harus memakai
+`/v1/gfc/live/status`.

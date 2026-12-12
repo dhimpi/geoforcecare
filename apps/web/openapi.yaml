@@ -57,6 +57,27 @@ paths:
           description: Tanda tangan hilang, skew di luar batas, atau tanda tangan salah.
         '403':
           description: Perangkat belum aktivasi atau sertifikat tidak valid.
+  /v1/gfc/live/status:
+    get:
+      summary: Status MAGMA apa adanya untuk halaman Live
+      description: |
+        Data dari `MagmaHub` (cache worker MAGMA, ADR-0004). `503` selama belum
+        ada data; tidak pernah mengarang. `GET /v1/gfc/live/volcanoes` sudah
+        dihapus dan digantikan endpoint ini.
+      operationId: liveStatus
+      responses:
+        '200':
+          description: Status MAGMA dengan atribusi sumber dan waktu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveStatusResponse'
+        '503':
+          description: Data MAGMA belum tersedia.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotReady'
 components:
   schemas:
     SignedAlert:
@@ -223,3 +244,42 @@ components:
             $ref: '#/components/schemas/Region'
         graph_version:
           type: [integer, 'null']
+    LiveStatusResponse:
+      type: object
+      additionalProperties: true
+      required: [ok, mode, source, disclaimer, fetched_at, stale, volcanoes]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        mode:
+          type: string
+          enum: [LIVE, SIMULASI]
+        source:
+          type: string
+        disclaimer:
+          type: string
+        fetched_at:
+          type: integer
+          format: int64
+        stale:
+          type: boolean
+        stale_label:
+          type: [string, 'null']
+        recommendations:
+          type: [object, 'null']
+          additionalProperties: true
+        volcanoes:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    NotReady:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: string
