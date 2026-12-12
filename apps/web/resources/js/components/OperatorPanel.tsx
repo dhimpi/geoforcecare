@@ -13,6 +13,18 @@ type Props = {
 type Tab = 'perangkat' | 'peringatan' | 'pencabutan';
 type DeviceKind = 'hiker' | 'krb_resident';
 
+const TAB_LABELS: Record<Tab, string> = {
+    perangkat: 'Perangkat & QR',
+    peringatan: 'Peringatan EWS',
+    pencabutan: 'Pencabutan',
+};
+
+/** BPBD leads with warning/revocation work; Basecamp leads with trip/QR work. */
+const UNIT_TABS: Record<string, Tab[]> = {
+    BPBD: ['peringatan', 'pencabutan', 'perangkat'],
+    'Basecamp Pendakian': ['perangkat', 'peringatan'],
+};
+
 type ApiResult<T> = {
     ok: boolean;
     status: number;
@@ -177,6 +189,8 @@ export default function OperatorPanel({ open, onClose, mode, unit }: Props) {
         setToken(window.sessionStorage.getItem(TOKEN_KEY) ?? '');
         const slug = unit === 'BPBD' ? 'bpbd' : 'basecamp';
         setAlertId(`alert-${slug}-${Date.now()}`);
+        setTab(unit === 'BPBD' ? 'peringatan' : 'perangkat');
+        setKind(unit === 'BPBD' ? 'krb_resident' : 'hiker');
     }, [open, unit]);
 
     const saveToken = useCallback((value: string) => {
@@ -387,6 +401,7 @@ export default function OperatorPanel({ open, onClose, mode, unit }: Props) {
     }, [loadStatus, revokedDevices, revokedTrips, seqNo, token]);
 
     const formattedMode = useMemo(() => (mode === 'SIMULASI' ? 'SIMULASI' : 'LIVE'), [mode]);
+    const tabs = UNIT_TABS[unit] ?? UNIT_TABS.BPBD;
 
     if (!open) return null;
 
@@ -410,13 +425,7 @@ export default function OperatorPanel({ open, onClose, mode, unit }: Props) {
                 </header>
 
                 <div className="flex gap-1 border-b border-slate-200/80 px-3 py-2">
-                    {(
-                        [
-                            ['perangkat', 'Perangkat & QR'],
-                            ['peringatan', 'Peringatan EWS'],
-                            ['pencabutan', 'Pencabutan'],
-                        ] as Array<[Tab, string]>
-                    ).map(([value, label]) => (
+                    {tabs.map((value) => (
                         <button
                             className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
                                 tab === value
@@ -427,7 +436,7 @@ export default function OperatorPanel({ open, onClose, mode, unit }: Props) {
                             onClick={() => setTab(value)}
                             type="button"
                         >
-                            {label}
+                            {TAB_LABELS[value]}
                         </button>
                     ))}
                 </div>

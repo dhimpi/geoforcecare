@@ -1,4 +1,4 @@
-import { Link, Head, usePage } from '@inertiajs/react';
+import { Link, Head, usePage, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -24,6 +24,32 @@ const LIVE_NAV: NavItem[] = [
 
 const DEMO_NAV: NavItem[] = [{ href: '/simulasi', label: 'Simulasi', hint: 'Skenario sintetis', icon: 'simulasi' }];
 
+type Unit = 'BPBD' | 'Basecamp Pendakian';
+
+/**
+ * The two units share one shell but not one workspace. BPBD runs command and
+ * response (MAGMA status, headcount, EWS, audit, revocation); Basecamp runs
+ * trip registration and hiker operations (booking, device QR, headcount).
+ * Both still read the same ledger and mode from the server.
+ */
+const UNIT_PROFILES: Record<
+    Unit,
+    { home: string; nav: string[]; panelTab: 'perangkat' | 'peringatan' | 'pencabutan'; blurb: string }
+> = {
+    BPBD: {
+        home: '/live',
+        nav: ['/live', '/posko', '/audit', '/evaluasi', '/simulasi'],
+        panelTab: 'peringatan',
+        blurb: 'Komando & respons: status MAGMA, headcount, EWS, audit, pencabutan.',
+    },
+    'Basecamp Pendakian': {
+        home: '/booking',
+        nav: ['/booking', '/posko', '/live', '/simulasi'],
+        panelTab: 'perangkat',
+        blurb: 'Registrasi & operasi pendaki: booking, QR perangkat, headcount jalur.',
+    },
+};
+
 type Props = {
     title: string;
     description: string;
@@ -38,7 +64,7 @@ export default function AppLayout({ title, description, mode, children }: Props)
     // when present; otherwise the mode shared by the route is used, never a
     // hard-coded LIVE.
     const activeMode: Mode = mode ?? props.mode ?? 'SIMULASI';
-    const [operatorUnit, setOperatorUnit] = useState<'BPBD' | 'Basecamp Pendakian'>(() =>
+    const [operatorUnit, setOperatorUnit] = useState<Unit>(() =>
         typeof window !== 'undefined' && window.localStorage.getItem('gfc_unit') === 'basecamp'
             ? 'Basecamp Pendakian'
             : 'BPBD',
@@ -48,6 +74,20 @@ export default function AppLayout({ title, description, mode, children }: Props)
     useEffect(() => {
         window.localStorage.setItem('gfc_unit', operatorUnit === 'Basecamp Pendakian' ? 'basecamp' : 'bpbd');
     }, [operatorUnit]);
+
+    const profile = UNIT_PROFILES[operatorUnit];
+    const liveNav = LIVE_NAV.filter((item) => profile.nav.includes(item.href));
+    const demoNav = DEMO_NAV.filter((item) => profile.nav.includes(item.href));
+
+    const switchUnit = (next: Unit) => {
+        setOperatorUnit(next);
+        const target = UNIT_PROFILES[next];
+        // A unit switch changes the workspace: move to its home when the current
+        // page is not part of that unit's nav.
+        if (!target.nav.includes(current)) {
+            router.visit(target.home);
+        }
+    };
 
     return (
         <div className="gfc-dark min-h-screen bg-[#0B1120] text-slate-100">
@@ -64,27 +104,32 @@ export default function AppLayout({ title, description, mode, children }: Props)
 
                     <nav aria-label="Navigasi utama" className="flex-1 overflow-y-auto px-3 py-5">
                         <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                            Mode LIVE
+                            Ruang kerja
                         </p>
                         <div className="space-y-1">
-                            {LIVE_NAV.map((item) => (
+                            {liveNav.map((item) => (
                                 <NavLink active={current === item.href} item={item} key={item.href} />
                             ))}
                         </div>
 
-                        <p className="mb-3 mt-8 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                            Demo
-                        </p>
-                        <div className="space-y-1">
-                            {DEMO_NAV.map((item) => (
-                                <NavLink active={current === item.href} item={item} key={item.href} />
-                            ))}
-                        </div>
+                        {demoNav.length > 0 && (
+                            <>
+                                <p className="mb-3 mt-8 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                                    Demo
+                                </p>
+                                <div className="space-y-1">
+                                    {demoNav.map((item) => (
+                                        <NavLink active={current === item.href} item={item} key={item.href} />
+                                    ))}
+                                </div>
+                            </>
+                        )}
                     </nav>
 
                     <div className="border-t border-slate-100 px-6 py-4 text-[10px] leading-4 text-slate-400">
                         <p className="font-semibold text-slate-500">GeoForceCare v0.1</p>
                         <p className="mt-1 font-semibold text-slate-500">Unit: {operatorUnit}</p>
+                        <p className="mt-1">{profile.blurb}</p>
                         <p className="mt-1">Lingkungan demo. Bukan kanal peringatan resmi PVMBG.</p>
                     </div>
                 </aside>
@@ -118,9 +163,7 @@ export default function AppLayout({ title, description, mode, children }: Props)
                                 <span className="sr-only">Unit operator</span>
                                 <select
                                     className="rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-bold text-slate-600 outline-none focus:border-emerald-300"
-                                    onChange={(event) =>
-                                        setOperatorUnit(event.target.value as 'BPBD' | 'Basecamp Pendakian')
-                                    }
+                                    onChange={(event) => switchUnit(event.target.value as Unit)}
                                     value={operatorUnit}
                                 >
                                     <option value="BPBD">BPBD</option>
@@ -152,7 +195,7 @@ export default function AppLayout({ title, description, mode, children }: Props)
                         aria-label="Navigasi utama (layar kecil)"
                         className="flex gap-1 overflow-x-auto border-b border-slate-200/80 bg-white px-3 py-2 lg:hidden"
                     >
-                        {[...LIVE_NAV, ...DEMO_NAV].map((item) => (
+                        {[...liveNav, ...demoNav].map((item) => (
                             <Link
                                 aria-current={current === item.href ? 'page' : undefined}
                                 className={`shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
