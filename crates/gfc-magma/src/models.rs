@@ -29,7 +29,7 @@ fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     opt_text(d)?.ok_or_else(|| serde::de::Error::custom("teks atau angka wajib ada"))
 }
 
-/// `/api/v2/volcano/list/status-date`: official level text and effective date.
+/// `/api/v2/volcano/list/status-date`: official level text and its date ("tanggal berlaku").
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StatusDate {
     /// One group per level, in MAGMA's order.
@@ -52,7 +52,8 @@ pub struct StatusGroup {
 pub struct StatusDateEntry {
     /// Name as MAGMA writes it (this endpoint carries no code).
     pub name: String,
-    /// Date the level took effect, verbatim.
+    /// MAGMA's date for the level ("tanggal berlaku"), verbatim. It follows the
+    /// latest report that set or confirmed the level, not the day the level began.
     pub date: Option<String>,
 }
 
@@ -63,7 +64,7 @@ pub struct VolcanoStatus {
     pub level: i64,
     /// Official level text, verbatim.
     pub status: String,
-    /// Date the level took effect, verbatim.
+    /// MAGMA's date for the level ("tanggal berlaku"), verbatim.
     pub date: Option<String>,
 }
 
@@ -244,7 +245,7 @@ pub struct VolcanoListEntry {
     pub has_vona: Option<bool>,
     /// Link on MAGMA.
     pub url: Option<String>,
-    /// When the current level started (`since.date`), verbatim.
+    /// `since.date`, verbatim: the same date as `status-date` gives for the level.
     pub since: Option<String>,
     /// Time zone of `since`.
     pub since_timezone: Option<String>,

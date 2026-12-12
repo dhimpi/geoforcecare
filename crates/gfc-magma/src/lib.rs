@@ -42,6 +42,7 @@ pub mod endpoints;
 mod error;
 pub mod hub;
 pub mod models;
+pub mod overview;
 mod persist;
 pub mod schedule;
 pub mod source;

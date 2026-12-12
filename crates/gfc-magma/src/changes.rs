@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::models::{StatusDate, VolcanoStatus};
 
-/// A volcano whose level, level text or effective date changed, or that
+/// A volcano whose level, level text or level date changed, or that
 /// entered or left the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StatusChange {

@@ -204,7 +204,7 @@ pub struct HubEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MagmaEvent {
-    /// A volcano's level, level text or effective date changed in `status-date`.
+    /// A volcano's level, level text or level date changed in `status-date`.
     StatusChanged(StatusChange),
     /// A new eruption notice (VEN) in the CAP feed.
     NewEruptionNotice(EruptionNotice),

@@ -1,3 +1,4 @@
+use gfc_magma::MagmaHub;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
@@ -26,6 +27,12 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
             });
+        })
+        .booted(async |app| {
+            // Polling starts at boot, not at the first request that asks for MAGMA data...
+            app.resolve::<MagmaHub>().await?;
+
+            Ok(())
         })
 }
 

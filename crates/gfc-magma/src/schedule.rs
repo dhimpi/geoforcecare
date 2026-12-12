@@ -14,7 +14,7 @@ use crate::{MIN_CACHE_TTL_SECS, MagmaError};
 pub enum JobKind {
     /// `/api/public/cap/feed`: new eruption notices (public, outside the App ID quota).
     CapFeed,
-    /// `/api/v2/volcano/list/status-date`: official level text and effective date.
+    /// `/api/v2/volcano/list/status-date`: official level text and its date.
     StatusDate,
     /// `/api/v2/press-release`: special reports on activity-level changes.
     PressRelease,
