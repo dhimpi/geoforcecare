@@ -16,28 +16,28 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum GfcError {
     /// Beacon atau rekaman ditolak oleh `gfc-protocol`.
-    #[error("{code}: {message}")]
+    #[error("{code}: {detail}")]
     Protocol {
         /// Kode stabil snake_case.
         code: String,
         /// Pesan untuk log developer.
-        message: String,
+        detail: String,
     },
     /// Sertifikat, peringatan dini, atau revokasi ditolak oleh `gfc-trust`.
-    #[error("{code}: {message}")]
+    #[error("{code}: {detail}")]
     Trust {
         /// Kode stabil snake_case (`bad_signature`, `expired`, `mode_mismatch`, `revoked`, `downgrade`, dll).
         code: String,
         /// Pesan untuk log developer.
-        message: String,
+        detail: String,
     },
     /// Input JSON atau parameter FFI tidak valid.
-    #[error("{code}: {message}")]
+    #[error("{code}: {detail}")]
     InvalidInput {
         /// Kode stabil snake_case.
         code: String,
         /// Pesan untuk log developer.
-        message: String,
+        detail: String,
     },
 }
 
@@ -45,7 +45,7 @@ impl From<proto::ProtocolError> for GfcError {
     fn from(err: proto::ProtocolError) -> Self {
         Self::Protocol {
             code: err.code().to_owned(),
-            message: err.to_string(),
+            detail: err.to_string(),
         }
     }
 }
@@ -70,7 +70,7 @@ impl From<TrustError> for GfcError {
     fn from(err: TrustError) -> Self {
         Self::Trust {
             code: trust_error_code(&err).to_owned(),
-            message: err.to_string(),
+            detail: err.to_string(),
         }
     }
 }
@@ -91,7 +91,7 @@ fn parse_alert_mode(mode: &str) -> Result<AlertMode, GfcError> {
         "SIMULASI" | "SIMULATION" => Ok(AlertMode::Simulasi),
         _ => Err(GfcError::InvalidInput {
             code: "invalid_mode".to_owned(),
-            message: "expected LIVE or SIMULASI".to_owned(),
+            detail: "expected LIVE or SIMULASI".to_owned(),
         }),
     }
 }
@@ -132,7 +132,7 @@ impl TrustStore {
         let list: RevocationList =
             serde_json::from_str(&revocation_json).map_err(|err| GfcError::InvalidInput {
                 code: "invalid_json".to_owned(),
-                message: format!("invalid revocation_json: {err}"),
+                detail: format!("invalid revocation_json: {err}"),
             })?;
         let next_seq = list.seq_no;
 
@@ -141,7 +141,7 @@ impl TrustStore {
             .write()
             .map_err(|_| GfcError::InvalidInput {
                 code: "lock_poisoned".to_owned(),
-                message: "trust store revocation lock poisoned".to_owned(),
+                detail: "trust store revocation lock poisoned".to_owned(),
             })?;
 
         match &mut *guard {
@@ -168,7 +168,7 @@ impl TrustStore {
             .read()
             .map_err(|_| GfcError::InvalidInput {
                 code: "lock_poisoned".to_owned(),
-                message: "trust store revocation lock poisoned".to_owned(),
+                detail: "trust store revocation lock poisoned".to_owned(),
             })?;
         Ok(guard
             .as_ref()
@@ -186,7 +186,7 @@ impl TrustStore {
             .read()
             .map_err(|_| GfcError::InvalidInput {
                 code: "lock_poisoned".to_owned(),
-                message: "trust store revocation lock poisoned".to_owned(),
+                detail: "trust store revocation lock poisoned".to_owned(),
             })?;
         Ok(guard
             .as_ref()
@@ -225,7 +225,7 @@ pub fn verify_signed_alert(
     let alert: SignedAlert =
         serde_json::from_str(&signed_alert_json).map_err(|err| GfcError::InvalidInput {
             code: "invalid_json".to_owned(),
-            message: format!("invalid signed_alert_json: {err}"),
+            detail: format!("invalid signed_alert_json: {err}"),
         })?;
 
     let effective_now = now_unix.saturating_sub(max_clock_skew_secs);
@@ -258,12 +258,12 @@ pub fn verify_device_chain(
     let region_cert: RegionKeyCert =
         serde_json::from_str(&region_cert_json).map_err(|err| GfcError::InvalidInput {
             code: "invalid_json".to_owned(),
-            message: format!("invalid region_cert_json: {err}"),
+            detail: format!("invalid region_cert_json: {err}"),
         })?;
     let device_cert: DeviceCert =
         serde_json::from_str(&device_cert_json).map_err(|err| GfcError::InvalidInput {
             code: "invalid_json".to_owned(),
-            message: format!("invalid device_cert_json: {err}"),
+            detail: format!("invalid device_cert_json: {err}"),
         })?;
 
     device_cert.verify_chain(&store.root_public_key, &region_cert, now_unix)?;
@@ -271,7 +271,7 @@ pub fn verify_device_chain(
     if store.is_device_revoked(device_cert.device_id.to_vec())? {
         return Err(GfcError::Trust {
             code: "revoked".to_owned(),
-            message: "device_id is present in revocation list".to_owned(),
+            detail: "device_id is present in revocation list".to_owned(),
         });
     }
 
@@ -533,7 +533,7 @@ pub fn bundle_signing_payload(
     {
         return Err(GfcError::InvalidInput {
             code: "invalid_records_length".to_owned(),
-            message: format!(
+            detail: format!(
                 "raw_records must be a non-empty multiple of {} bytes, got {}",
                 proto::OBSERVATION_RECORD_LEN,
                 raw_records.len()
@@ -565,7 +565,7 @@ pub fn verify_relay_bundle_signature(
     let device_cert: DeviceCert =
         serde_json::from_str(&device_cert_json).map_err(|err| GfcError::InvalidInput {
             code: "invalid_json".to_owned(),
-            message: format!("invalid device_cert_json: {err}"),
+            detail: format!("invalid device_cert_json: {err}"),
         })?;
     let digest = bundle_signing_payload(device_cert.device_id.to_vec(), batch_seq, raw_records)?;
     device_cert.verify_device_signature(&digest, &asn1_der_signature)?;
@@ -621,7 +621,7 @@ pub fn verify_ews_payload_ffi(
     let region_cert: RegionKeyCert =
         serde_json::from_str(&region_cert_json).map_err(|err| GfcError::InvalidInput {
             code: "invalid_json".to_owned(),
-            message: format!("invalid region_cert_json: {err}"),
+            detail: format!("invalid region_cert_json: {err}"),
         })?;
     region_cert.verify(&store.root_public_key, now_unix)?;
     let payload = fixed::<EWS_COMPACT_PAYLOAD_LEN>(&payload)?;
@@ -631,7 +631,7 @@ pub fn verify_ews_payload_ffi(
         volcano_code: String::from_utf8(header.volcano_code.to_vec()).map_err(|_| {
             GfcError::InvalidInput {
                 code: "invalid_volcano_code".to_owned(),
-                message: "volcano_code is not ASCII".to_owned(),
+                detail: "volcano_code is not ASCII".to_owned(),
             }
         })?,
         alert_ref: header.alert_ref.to_vec(),
@@ -651,7 +651,7 @@ pub fn alert_compact_ref(signed_alert_json: String) -> Result<Vec<u8>, GfcError>
     let alert: SignedAlert =
         serde_json::from_str(&signed_alert_json).map_err(|err| GfcError::InvalidInput {
             code: "invalid_json".to_owned(),
-            message: format!("invalid signed_alert_json: {err}"),
+            detail: format!("invalid signed_alert_json: {err}"),
         })?;
     Ok(alert.ews_compact_header()?.alert_ref.to_vec())
 }
