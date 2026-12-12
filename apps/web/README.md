@@ -3,6 +3,27 @@
 Kulit HTTP (Laravel for Rust) di atas crate `crates/gfc-*`. Logika inti ada di crate;
 aplikasi ini hanya menyajikan `/api/v1/gfc/*`.
 
+## Konsol web (Inertia)
+
+Selain API, aplikasi menyajikan halaman baca-saja untuk operator:
+
+| Rute | Isi | Sumber data |
+|---|---|---|
+| `/live` | Status gunung api apa adanya + peta + kejadian CAP | `MagmaHub` (lewat `live_status`) |
+| `/audit` | Rantai transparansi, signed tree head, revokasi, penghitung penolakan | `GET /api/v1/gfc/audit/log` |
+| `/posko`, `/booking`, `/evaluasi`, `/simulasi` | Kerangka halaman; belum disambungkan ke endpoint | — |
+
+Handler-nya (`src/http/handlers/pages.rs`) hanya memetakan data yang sudah ada ke
+props halaman; tidak ada aturan domain yang dihitung ulang di lapisan ini. Rute
+`/` tetap halaman sambutan bawaan.
+
+Untuk melihat `/live` berisi data, isi `.env` lokal: `DATABASE_URL` (PostGIS),
+`GFC_ROOT_SEED`/`GFC_REGION_SEED`/`GFC_RECEIPT_SEED` (hex 64 karakter, **bukan**
+nilai uji repo), `GFC_ADMIN_TOKEN`, lalu `GFC_MAGMA_LIVE=true` beserta
+`MAGMA_APP_ID`/`MAGMA_SECRET_KEY`. Tanpa hub MAGMA, halaman menampilkan keadaan
+kosong beserta alasannya, bukan status contoh.
+
+
 ## Menyiapkan database test
 
 Test integrasi memakai PostgreSQL/PostGIS nyata dan **tidak** menyentuh DB dev

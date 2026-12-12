@@ -12,3 +12,27 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
+
+/* Volcano markers are built imperatively by MapLibre, so they need plain CSS. */
+.gfc-volcano-marker {
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 2px solid #ffffff;
+    border-radius: 9999px;
+    background-color: var(--marker-fill, #64748b);
+    box-shadow: 0 1px 4px rgb(15 23 42 / 0.45);
+    cursor: pointer;
+    transition:
+        transform 120ms ease,
+        box-shadow 120ms ease;
+}
+
+.gfc-volcano-marker:hover,
+.gfc-volcano-marker:focus-visible {
+    transform: scale(1.35);
+    box-shadow:
+        0 0 0 4px rgb(255 255 255 / 0.35),
+        0 2px 6px rgb(15 23 42 / 0.5);
+    outline: none;
+}

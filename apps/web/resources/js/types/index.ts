@@ -1,0 +1,103 @@
+export type Mode = 'LIVE' | 'SIMULASI';
+
+/** Props shared by every Inertia page through `HandleInertiaRequests`. */
+export type SharedProps = {
+    name: string;
+    status?: string | null;
+};
+
+/**
+ * One volcano as the backend reports it. Texts come from MAGMA byte-for-byte;
+ * `recommendationText` is null when the source has no published recommendation.
+ */
+export type VolcanoSummary = {
+    code: string | null;
+    name: string;
+    latitude: number | null;
+    longitude: number | null;
+    /** Official level magnitude 1–4, `null` when the source states none. */
+    levelRank: number | null;
+    levelText: string | null;
+    recommendationText: string | null;
+    recommendationKind?: string | null;
+    /** Publication date of the level or recommendation, as published. */
+    publishedAt: string | null;
+    /** `volcano/list` disagrees with `status-date`; show "perlu verifikasi". */
+    needsVerification?: boolean;
+};
+
+/** One `<entry>` of the public CAP feed, kept as published. */
+export type CapEntry = {
+    id: string;
+    kind: string;
+    title: string | null;
+    /** Event timestamp with the source's own offset, shown verbatim. */
+    updated: string | null;
+    summary: string | null;
+    link: string | null;
+};
+
+/** Attribution block that accompanies every MAGMA value. */
+export type Attribution = {
+    fetchedAt: number | null;
+    ageSecs: number | null;
+    stale: boolean;
+    warning: string | null;
+};
+
+export type CapFeed = Attribution & {
+    updated: string | null;
+    entries: CapEntry[];
+};
+
+/**
+ * Latest CAP VEN alert exactly as published. `instruction` is the official
+ * recommendation and `zones` holds its hazard polygons; neither is a KRB level.
+ */
+export type VenAlert = Attribution & {
+    identifier: string;
+    headline: string | null;
+    sent: string | null;
+    effective: string | null;
+    expires: string | null;
+    alertLevel: string | null;
+    instruction: string | null;
+    description: string | null;
+    web: string | null;
+    senderName: string | null;
+    areas: Array<{ description: string | null; polygons: number }>;
+    zones: {
+        type: string;
+        features: Array<{
+            type: string;
+            properties: { area?: string | null } | null;
+            geometry: { type: string; coordinates: unknown };
+        }>;
+    };
+};
+
+/** `GET /api/v1/gfc/audit/log` as the backend returns it. */
+export type AuditLog = {
+    ok: boolean;
+    entries: Array<{
+        seq: number;
+        prev_hash: string | number[];
+        entry_hash: string | number[];
+        entry?: unknown;
+        created_at?: string | null;
+    }>;
+    signed_tree_head: {
+        tree_size: number;
+        head_hash: string | number[];
+        signed_at: number;
+        signature: string | number[];
+    };
+    chain_valid: boolean;
+    revocation: {
+        seq_no: number;
+        revoked_device_ids: unknown[];
+        revoked_trip_ids: unknown[];
+    } | null;
+    rejection_counts: Record<string, Record<string, number>>;
+    server_time: number;
+};
