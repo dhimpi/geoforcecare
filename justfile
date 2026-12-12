@@ -36,9 +36,9 @@ test: test-rust test-web test-ml test-android protocol-xcheck
 test-rust:
     cargo test --workspace
 
-# Test apps/web (butuh `docker compose up -d db`)
+# Test apps/web (butuh `docker compose up -d db` dan DATABASE_URL ke DB khusus test): skema dimigrasi dulu
 test-web:
-    if [ -d apps/web ]; then cd apps/web && cargo test; else echo "lewati: apps/web belum dibuat"; fi
+    if [ -d apps/web ]; then cd apps/web && cargo run -q -- migrate --force && cargo test; else echo "lewati: apps/web belum dibuat"; fi
 
 # pytest layanan ML
 test-ml:

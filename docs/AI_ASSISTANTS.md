@@ -66,6 +66,69 @@ Verifikasi yang dijalankan: `cargo fmt --check` dan `cargo clippy --workspace --
 (tidak ada temuan). Yang **tidak** dijalankan: `just check` (`just` belum terpasang), gitleaks dan
 `cargo deny`/`cargo audit` (belum terpasang; CI menjalankannya).
 
+### 2026-12-12 — poller `gfc-magma` (ADR-0004)
+
+Instruksi tim: membangun poller `gfc-magma` sesuai tabel ADR-0004 (interval per endpoint, cache
+single-flight, `Attributed<T>`, deteksi perubahan: entri CAP baru, selisih `status-date`, laporan khusus
+baru).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `crates/gfc-magma/src` | `attributed.rs`, `source.rs` (trait `MagmaSource`, `FixtureSource`), `schedule.rs`, `models.rs`, `cap.rs`, `changes.rs`, `hub.rs` (`MagmaHub`), `testdata.rs` (payload sintetis); `client.rs` + `has_usable_token`; `token.rs`: import khusus Unix dipindah (sama persis dengan perbaikan di PR #1) | [ISI] |
+| `crates/gfc-magma/tests/local_samples.rs` | Test parser terhadap respons MAGMA asli yang tersimpan lokal (`#[ignore]`; data tidak di-commit) | [ISI] |
+| `crates/gfc-magma/examples/poll.rs` | Uji cepat poller terhadap API sungguhan | [ISI] |
+| Dokumen | `COMPLIANCE.md` (A4, A5, B1, B3, B4, B7), `THIRD_PARTY.md` (roxmltree), `README.md`, `ARCHITECTURE.md` | [ISI] |
+
+Permintaan ke MAGMA: satu kali `examples/poll` selama 70 detik dengan token tersimpan (tanpa login):
+5 permintaan `/api/v2` + 2 permintaan feed CAP publik, jeda ≥ 3 detik.
+
+Verifikasi yang dijalankan: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+(lulus), `cargo test --workspace --no-fail-fast` di Windows (121 lulus, 1 diabaikan: test sampel lokal;
+5 gagal: test `config.rs` lama yang memakai path Unix, hanya gagal di Windows dan sudah diperbaiki di
+PR #1; ke-62 test baru lulus), test sampel lokal dijalankan terpisah (lulus: 69 gunung di `status-date`/`volcano/list`/`var`,
+feed 50 entri, rekomendasi VEN sama byte-for-byte dengan `instruction` CAP), rustdoc `gfc-magma` dengan
+`-D warnings`. Yang **tidak** dijalankan: `just check`, gitleaks, `cargo deny`/`cargo audit` (CI).
+
+Lanjutan (12 Des), atas permintaan tim: cache hub disimpan ke disk supaya data terakhir tetap tampil
+setelah restart dan setelah kredensial berakhir (ADR-0004 §3.7).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `crates/gfc-magma/src/persist.rs` + `hub.rs` | Cache disk per mode (`MAGMA_CACHE_DIR`) yang dimuat saat start; jawaban yang masih segar menunda polling pertama; `token.rs`/`config.rs`: helper berkas privat dan `expand_path` dipakai bersama di dalam crate | [ISI] |
+| Konfigurasi | `.env.example` + `MAGMA_CACHE_DIR`; `.env` lokal ditambah satu baris `MAGMA_CACHE_DIR` (nilai lain tidak ditampilkan) | [ISI] |
+| Dokumen | `COMPLIANCE.md` (A9, B4, B7), `SECURITY.md` §5.1 butir 6, `README.md`, `ARCHITECTURE.md` | [ISI] |
+
+Permintaan ke MAGMA: `examples/poll` dua kali berturut-turut dengan `MAGMA_CACHE_DIR`: 20 detik
+(4 permintaan `/api/v2` + 1 feed CAP), lalu 8 detik setelah restart (0 permintaan; 5 jawaban dimuat dari
+disk dengan waktu diambil aslinya). Berkas cache dipindai: tidak ada nilai kredensial atau token.
+
+Verifikasi: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, rustdoc
+`gfc-magma` dengan `-D warnings` (lulus); `cargo test --workspace --no-fail-fast` di Windows: 135 lulus,
+1 diabaikan, 5 gagal (test `config.rs` lama yang sama seperti di atas); ke-14 test baru cache disk lulus.
+
+### 2026-12-12 — mencocokkan branch dan menyambungkan `MagmaHub` ke `apps/web`
+
+Instruksi tim: memeriksa semua branch, mencocokkannya, lalu menyambungkan poller ke `apps/web`.
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| Branch | `master` lokal disamakan dengan `origin/master` (7 commit lebihnya sudah ada di PR #1); `dhimpi/trust-ledger-web` lokal di-fast-forward; branch baru `rafiqalha/magma-web` = PR #1 (`d9e7d4b`) + `origin/master`, konflik `ARCHITECTURE.md`/`COMPLIANCE.md` diselesaikan dengan menyimpan isi kedua sisi | [ISI] |
+| `crates/gfc-magma/src/overview.rs` | Satu baris per gunung untuk halaman Live (level `status-date`, rekomendasi VAR, kode/koordinat `volcano/list`, `needs_verification`) | [ISI] |
+| `apps/web` | `src/config/magma.rs` (section `Magma` + singleton `MagmaHub`, LIVE hanya dengan `GFC_MAGMA_LIVE=true`), hook `booted` di `src/app.rs`, `src/http/handlers/live_status.rs` + rute `GET /api/v1/gfc/live/status`, `GFC_MAGMA_LIVE=false` di `src/testing.rs`, `tests/live_status.rs`, `.env.example`, `Cargo.toml` (+ `gfc-magma`, fitur `time` tokio) | [ISI] |
+| Dokumen | `COMPLIANCE.md` (A1, B2, E1), `ARCHITECTURE.md`, `SECURITY.md` §5.1 butir 7, `README.md`; nama/deskripsi tanggal `status-date` dikoreksi menjadi "tanggal berlaku" (tanggal laporan terakhir, bukan awal level) | [ISI] |
+| `justfile` | `test-web` menjalankan `migrate --force` sebelum `cargo test`: CI PR #1 (`d9e7d4b`) gagal karena test API butuh skema yang belum dimigrasi | [ISI] |
+
+Permintaan ke MAGMA: `apps/web` dijalankan sekali dalam mode LIVE selama ±20 detik dengan token tersimpan
+(tanpa login): 4 permintaan `/api/v2` + 1 feed CAP; `GET /api/v1/gfc/live/status` menjawab 200, mode LIVE,
+69 gunung, tidak ada yang `needs_verification`.
+
+Verifikasi: workspace root `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+(lulus), `cargo test --workspace` (163 lulus, 1 diabaikan); `apps/web`: `cargo test` dengan DB PostGIS uji
+(11 lulus), `rustfmt --check` pada berkas baru. Temuan di kode PR #1 yang **tidak** diubah: `cargo clippy
+-- -D warnings` di `apps/web` gagal pada 2 lint lama (`chunks_exact` dengan ukuran konstan),
+`cargo fmt --check` di `apps/web` menandai beberapa berkas lama, dan test `gfc-ffi`
+`cross_lang_vectors` menulis ulang `tests/vectors/ffi_cross_lang_v1.json` setiap dijalankan (dikembalikan).
+
 ## Aturan tim untuk penggunaan berikutnya
 
 1. Catat setiap sesi baru di "Log penggunaan" (tanggal, bagian, ringkasan).

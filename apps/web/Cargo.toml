@@ -12,6 +12,7 @@ name = "app"
 [dependencies]
 gfc-exposure = { path = "../../crates/gfc-exposure" }
 gfc-ledger = { path = "../../crates/gfc-ledger" }
+gfc-magma = { path = "../../crates/gfc-magma" }
 gfc-protocol = { path = "../../crates/gfc-protocol" }
 gfc-trust = { path = "../../crates/gfc-trust" }
 laravel-rust = { version = "=0.3.0", features = ["database-postgres", "redis", "sqs"] }
@@ -21,7 +22,7 @@ serde_json = "1"
 sha2 = "0.11.3"
 subtle = "2.6.1"
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
 tracing = "0.1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.

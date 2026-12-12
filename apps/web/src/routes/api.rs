@@ -2,7 +2,7 @@ use laravel::http::middleware::{LimitBody, Throttle};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::gfc;
+use crate::http::handlers::{gfc, live_status};
 
 /// Largest observation bundle accepted (CLAUDE.md §7.3, 256 KB).
 const MAX_BUNDLE_BYTES: usize = 256 * 1024;
@@ -33,6 +33,7 @@ pub fn routes(route: &mut Router) {
         .get("/v1/gfc/sync", gfc::sync)
         .middleware(Throttle::per_minute(120));
     route.get("/v1/gfc/live/volcanoes", gfc::live_volcanoes);
+    route.get("/v1/gfc/live/status", live_status::index);
     route.get("/v1/gfc/audit/log", gfc::audit_log);
     route.post("/v1/gfc/revocations/publish", gfc::publish_revocation);
 }

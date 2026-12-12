@@ -93,6 +93,12 @@ Aturan tim:
 5. Login dijawab **429**: ada login lain dalam satu jam terakhir; minta token dari pemegang login, jangan
    mencoba lagi. Data dijawab **401**: token tidak berlaku (mungkin dicabut); hentikan dan kabari pemegang
    login, jangan login berulang.
+6. `MAGMA_CACHE_DIR` (jawaban MAGMA terakhir) berada di luar repo dan hanya bisa ditulis proses backend
+   (folder 0700, berkas 0600 di Unix): isinya dimuat lagi saat restart dan ditampilkan sebagai data MAGMA.
+   Saat dimuat, berkas bermode lain, berkas untuk endpoint di luar dokumentasi, dan berkas yang namanya
+   tidak cocok dengan isinya dilewati.
+7. Backend `apps/web` hanya memanggil MAGMA bila `GFC_MAGMA_LIVE=true` (bawaan `false`); test dan
+   pengembangan lokal tanpa itu memakai hub SIMULASI kosong, jadi tidak ada permintaan ke MAGMA.
 6. Kredensial atau token terbuka ke publik atau hilang: segera lapor panitia lewat kanal resmi (KTK §2.7).
    Kredensial dicabut dan diganti sekali; terbuka untuk kedua kalinya dihitung pelanggaran (KTK §2.8–2.9).
    Setelah pengganti diterima, hapus berkas token lama.

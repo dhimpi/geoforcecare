@@ -99,8 +99,9 @@ web apa pun; bila spike Laravel Rust gagal, hanya kulitnya yang diganti (`apps/w
 | `proto/` + `gfc-rpc` | Kontrak + stub tonic terbangkitkan; klien UDS (Unix) |
 | `ml/` | Kerangka; server gRPC dengan `Health` |
 | `gfc-ffi` | Binding UniFFI untuk protokol + trust store, `SignedAlert`, rantai perangkat, tanda tangan bundel 2 langkah (Kotlin terbangkitkan) |
-| `gfc-magma`, `gfc-sim` | Kerangka yang terkompilasi + rencana per modul |
-| `apps/web` | **Persistensi penuh PostgreSQL/PostGIS** (bukan in-memory): repository trips/observations/receipts/alerts/devices/transparency; handler memakai anchor kepercayaan **server** (root/region/receipt), waktu server, dan revokasi dari DB; endpoint admin ber-`Authorization`; 5 endpoint baru (`devices/activate`, `sync`, `live/volcanoes`, `audit/log`, `revocations/publish`). MAGMA worker di luar scope: `/live/volcanoes` menyajikan data tersimpan dan `503` "data MAGMA belum tersedia" bila kosong |
+| `gfc-magma` | Klien MAGMA + poller jadwal ADR-0004 (`MagmaHub`): cache single-flight yang bertahan lintas restart (`MAGMA_CACHE_DIR`), `Attributed<T>`, deteksi perubahan, sumber LIVE/SIMULASI; dipakai `apps/web` sebagai service (`GET /api/v1/gfc/live/status`) |
+| `gfc-sim` | Kerangka yang terkompilasi + rencana per modul |
+| `apps/web` | **Persistensi penuh PostgreSQL/PostGIS** (bukan in-memory): repository trips/observations/receipts/alerts/devices/transparency; handler memakai anchor kepercayaan **server** (root/region/receipt), waktu server, dan revokasi dari DB; endpoint admin ber-`Authorization`; 5 endpoint baru (`devices/activate`, `sync`, `live/volcanoes`, `audit/log`, `revocations/publish`). `MagmaHub` (gfc-magma) berjalan sejak boot, LIVE hanya dengan `GFC_MAGMA_LIVE=true`; `/live/status` menyajikan status MAGMA apa adanya, `/live/volcanoes` menyajikan `SignedAlert` tersimpan; keduanya `503` "data MAGMA belum tersedia" bila kosong. Penerbitan `SignedAlert` otomatis dari letusan baru belum disambungkan |
 | `android/` | Belum dibuat (Hari 2) |
 
 > Catatan verifikasi: test integrasi nyata ada di `apps/web/tests/api.rs` (butuh PostgreSQL/PostGIS
