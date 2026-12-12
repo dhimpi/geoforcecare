@@ -11,12 +11,14 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum GfcError {
     /// Beacon/rekaman ditolak oleh `gfc-protocol`.
-    #[error("{code}: {message}")]
+    // `detail`, bukan `message`: field bernama `message` bertabrakan dengan
+    // `Throwable.message` pada binding Kotlin (`hides member of supertype`).
+    #[error("{code}: {detail}")]
     Protocol {
         /// Kode stabil snake_case.
         code: String,
         /// Pesan untuk log developer (bukan untuk UI).
-        message: String,
+        detail: String,
     },
 }
 
@@ -24,7 +26,7 @@ impl From<proto::ProtocolError> for GfcError {
     fn from(err: proto::ProtocolError) -> Self {
         Self::Protocol {
             code: err.code().to_owned(),
-            message: err.to_string(),
+            detail: err.to_string(),
         }
     }
 }

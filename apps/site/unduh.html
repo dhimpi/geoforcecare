@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="id">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Unduh aplikasi — GeoForceCare</title>
+        <meta
+            name="description"
+            content="Unduh aplikasi Android GeoForceCare lewat GitHub Releases, lengkap dengan persyaratan dan langkah pemasangan."
+        />
+        <link rel="stylesheet" href="/assets/site.css" />
+    </head>
+    <body>
+        <a class="skip-link" href="#konten">Lewati ke konten</a>
+
+        <header class="site-header">
+            <div class="wrap">
+                <a class="brand" href="/">
+                    <span class="brand-mark" aria-hidden="true">G</span>
+                    <span>
+                        GeoForceCare
+                        <small>Infrastruktur kehadiran</small>
+                    </span>
+                </a>
+                <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false">Menu</button>
+                <nav class="nav" data-nav aria-label="Navigasi utama">
+                    <a href="/">Beranda</a>
+                    <a href="/profil.html">Profil</a>
+                    <a href="/#fitur">Fitur</a>
+                    <a href="/#cara-kerja">Cara kerja</a>
+                    <a class="nav-cta" href="/unduh.html" aria-current="page">Unduh APK</a>
+                </nav>
+            </div>
+        </header>
+
+        <main id="konten">
+            <section class="hero" style="padding: 56px 0 40px">
+                <div class="wrap">
+                    <span class="badge">Aplikasi Android</span>
+                    <h1 style="margin-top: 14px; font-size: clamp(28px, 3.6vw, 44px)">Pasang GeoForceCare</h1>
+                    <p class="lead" style="margin-top: 14px; max-width: 70ch">
+                        APK didistribusikan lewat GitHub Releases. Aplikasi berjalan tanpa akun: perangkat diaktivasi
+                        dengan token booking, lalu beacon dipancarkan dan bundel disimpan sampai ada jaringan.
+                    </p>
+                </div>
+            </section>
+
+            <section class="section tight">
+                <div class="wrap">
+                    <div class="card">
+                        <div class="download-box">
+                            <div>
+                                <p class="eyebrow">Rilis terbaru</p>
+                                <h2 style="margin-top: 8px; font-size: 28px">GeoForceCare untuk Android</h2>
+                                <p style="margin-top: 10px; color: var(--muted); font-size: 14px">
+                                    Tombol di samping membuka halaman GitHub Releases. Pilih aset <span class="mono">.apk</span>
+                                    pada rilis terbaru, lalu pasang di perangkat.
+                                </p>
+                                <div class="actions">
+                                    <a
+                                        class="button primary"
+                                        href="https://github.com/dhimpi/geoforcecare/releases/latest"
+                                        rel="noreferrer noopener"
+                                        target="_blank"
+                                        >Buka GitHub Releases</a
+                                    >
+                                    <a
+                                        class="button ghost"
+                                        href="https://github.com/dhimpi/geoforcecare"
+                                        rel="noreferrer noopener"
+                                        target="_blank"
+                                        >Lihat kode sumber</a
+                                    >
+                                </div>
+                                <p class="note">
+                                    Jika halaman rilis belum memuat APK, hubungi pengelola proyek. Kami tidak
+                                    menyediakan tautan unduhan dari server pihak ketiga.
+                                </p>
+                            </div>
+
+                            <div class="card soft" style="box-shadow: none">
+                                <p class="eyebrow muted">Ringkasan</p>
+                                <dl style="margin: 10px 0 0">
+                                    <div class="kv"><dt>Versi</dt><dd>0.1.0</dd></div>
+                                    <div class="kv"><dt>Sistem</dt><dd>Android 8.0+</dd></div>
+                                    <div class="kv"><dt>Ukuran</dt><dd>±18 MB</dd></div>
+                                    <div class="kv"><dt>Izin</dt><dd>Bluetooth, lokasi, notifikasi</dd></div>
+                                    <div class="kv"><dt>Jaringan</dt><dd>Opsional (mesh &amp; unggah)</dd></div>
+                                </dl>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section tight">
+                <div class="wrap">
+                    <div class="grid cols-2">
+                        <div class="card">
+                            <p class="eyebrow">Langkah pemasangan</p>
+                            <ol class="steps" style="margin-top: 14px">
+                                <li>
+                                    <div>
+                                        <strong>Unduh APK</strong>
+                                        <span>Buka GitHub Releases dan unduh berkas APK terbaru.</span>
+                                    </div>
+                                </li>
+                                <li>
+                                    <div>
+                                        <strong>Izinkan sumber tidak dikenal</strong>
+                                        <span>Android akan meminta izin memasang aplikasi dari berkas.</span>
+                                    </div>
+                                </li>
+                                <li>
+                                    <div>
+                                        <strong>Buka aplikasi</strong>
+                                        <span>Setujui izin Bluetooth, lokasi, dan notifikasi saat diminta.</span>
+                                    </div>
+                                </li>
+                                <li>
+                                    <div>
+                                        <strong>Aktivasi perjalanan</strong>
+                                        <span>Masukkan token booking dan nama gunung pada tab Perjalanan.</span>
+                                    </div>
+                                </li>
+                            </ol>
+                        </div>
+
+                        <div class="grid" style="gap: 16px">
+                            <div class="card">
+                                <h3>Yang perlu diketahui</h3>
+                                <ul class="checklist">
+                                    <li>APK ini adalah build demo; data status bisa kosong jika server belum terhubung.</li>
+                                    <li>Beacon dan relay berjalan di foreground service dengan notifikasi tetap.</li>
+                                    <li>Peringatan hanya tampil jika tanda tangannya valid dan belum kedaluwarsa.</li>
+                                    <li>Tidak ada NIK di ledger; hanya token booking.</li>
+                                </ul>
+                            </div>
+                            <div class="card soft">
+                                <h3>iOS</h3>
+                                <p style="margin-top: 6px">
+                                    Di luar cakupan. Pembatasan BLE pada iOS membuat pola iklan/scan yang dipakai GFC
+                                    tidak dapat dijalankan; ini dicatat sebagai roadmap, bukan fitur yang dijanjikan.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section tight">
+                <div class="wrap">
+                    <div class="cta-band">
+                        <div>
+                            <h2>Baca dulu cara kerjanya</h2>
+                            <p>Pahami pembagian peran antara PVMBG, posko, dan aplikasi sebelum dipakai di lapangan.</p>
+                        </div>
+                        <div class="actions" style="margin-top: 0">
+                            <a class="button ghost" href="/#cara-kerja">Cara kerja</a>
+                            <a class="button ghost" href="/profil.html">Profil proyek</a>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <div class="wrap">
+                <div class="footer-grid">
+                    <div>
+                        <a class="brand" href="/">
+                            <span class="brand-mark" aria-hidden="true">G</span>
+                            <span>
+                                GeoForceCare
+                                <small>Infrastruktur kehadiran</small>
+                            </span>
+                        </a>
+                        <p style="margin-top: 12px">
+                            Proyek untuk MAGMA API Hack 2026. Dibangun dengan Rust, PostgreSQL/PostGIS, dan Android
+                            Kotlin.
+                        </p>
+                    </div>
+                    <div>
+                        <p class="footer-title">Halaman</p>
+                        <p><a href="/">Beranda</a></p>
+                        <p><a href="/profil.html">Profil proyek</a></p>
+                        <p><a href="/#fitur">Fitur</a></p>
+                    </div>
+                    <div>
+                        <p class="footer-title">Tautan</p>
+                        <p>
+                            <a href="https://github.com/dhimpi/geoforcecare" rel="noreferrer noopener" target="_blank"
+                                >GitHub</a
+                            >
+                        </p>
+                        <p>
+                            <a
+                                href="https://github.com/dhimpi/geoforcecare/releases/latest"
+                                rel="noreferrer noopener"
+                                target="_blank"
+                                >Rilis APK</a
+                            >
+                        </p>
+                    </div>
+                </div>
+                <p class="disclaimer">
+                    <strong>Bukan kanal peringatan resmi PVMBG.</strong> Status dan rekomendasi gunung api ditampilkan
+                    apa adanya dari MAGMA Indonesia, PVMBG. GeoForceCare tidak menerbitkan status gunung api dan tidak
+                    memerintahkan evakuasi.
+                </p>
+                <p class="note">© <span data-year>2026</span> GeoForceCare.</p>
+            </div>
+        </footer>
+
+        <script src="/assets/site.js" type="module"></script>
+    </body>
+</html>

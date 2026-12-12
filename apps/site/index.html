@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="id">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>GeoForceCare — infrastruktur kehadiran pendaki gunung api</title>
+        <meta
+            name="description"
+            content="GeoForceCare mencatat siapa berada di zona bahaya gunung api, menyebarkan peringatan resmi lewat mesh ponsel, dan memberi posko hitungan kehadiran yang bisa diaudit."
+        />
+        <link rel="stylesheet" href="/assets/site.css" />
+    </head>
+    <body>
+        <a class="skip-link" href="#konten">Lewati ke konten</a>
+
+        <header class="site-header">
+            <div class="wrap">
+                <a class="brand" href="/">
+                    <span class="brand-mark" aria-hidden="true">G</span>
+                    <span>
+                        GeoForceCare
+                        <small>Infrastruktur kehadiran</small>
+                    </span>
+                </a>
+                <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false">Menu</button>
+                <nav class="nav" data-nav aria-label="Navigasi utama">
+                    <a href="/" aria-current="page">Beranda</a>
+                    <a href="/profil.html">Profil</a>
+                    <a href="/#fitur">Fitur</a>
+                    <a href="/#cara-kerja">Cara kerja</a>
+                    <a class="nav-cta" href="/unduh.html">Unduh APK</a>
+                </nav>
+            </div>
+        </header>
+
+        <main id="konten">
+            <section class="hero">
+                <div class="wrap hero-grid">
+                    <div>
+                        <span class="badge">MAGMA API Hack 2026 · PVMBG / Badan Geologi</span>
+                        <h1>Sistem yang tahu siapa berada di zona bahaya — bahkan saat sinyal hilang.</h1>
+                        <p class="lead">
+                            Korban di gunung api jarang jatuh karena peringatan tidak ada. Peringatan resmi tidak
+                            berubah menjadi tindakan, dan tidak ada catatan pasti siapa yang sedang berada di jalur.
+                            GeoForceCare menambahkan lapisan yang hilang itu: kehadiran yang terverifikasi, peringatan
+                            bertanda tangan, dan kesiapan respons di posko.
+                        </p>
+                        <div class="actions">
+                            <a class="button primary" href="/unduh.html">Unduh aplikasi Android</a>
+                            <a class="button ghost" href="/profil.html">Lihat profil proyek</a>
+                        </div>
+                        <p class="note">
+                            Status dan rekomendasi gunung api tetap milik MAGMA Indonesia, PVMBG. GeoForceCare bukan
+                            kanal peringatan resmi.
+                        </p>
+                    </div>
+                    <div class="fact-grid" aria-label="Fakta teknis singkat">
+                        <div class="fact">
+                            <strong>13 byte</strong>
+                            <span>satu beacon BLE, muat di advertising legacy</span>
+                        </div>
+                        <div class="fact">
+                            <strong>77 byte</strong>
+                            <span>peringatan bertanda tangan, dipecah 7 fragmen</span>
+                        </div>
+                        <div class="fact">
+                            <strong>48 jam</strong>
+                            <span>bundel disimpan di ponsel sebelum kedaluwarsa</span>
+                        </div>
+                        <div class="fact">
+                            <strong>4 pilar</strong>
+                            <span>EWS: risiko, pemantauan, diseminasi, respons</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section" id="masalah">
+                <div class="wrap">
+                    <div class="section-head">
+                        <p class="eyebrow">Masalah</p>
+                        <h2>Peringatan yang tidak menjadi tindakan</h2>
+                        <p class="lead">
+                            Erupsi Marapi 3 Desember 2023: status Level II sudah berlaku sejak 2011 dengan rekomendasi
+                            radius 3 km, jalur kembali dibuka Juli 2023, sekitar 75 pendaki berada di sekitar kawah, 23
+                            meninggal, dan data korban keesokan harinya simpang siur.
+                        </p>
+                    </div>
+                    <div class="grid cols-3">
+                        <div class="card">
+                            <h3>Peringatan tidak sampai</h3>
+                            <p>
+                                Jalur pendakian sering tanpa sinyal seluler. Informasi resmi ada, tetapi tidak menjangkau
+                                orang yang sedang berada di jalur.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Tidak ada daftar hadir</h3>
+                            <p>
+                                Posko tidak punya catatan pasti siapa yang berada di dalam zona. Pencarian menjadi
+                                menebak-nebak pada jam-jam paling menentukan.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Data mudah diperdebatkan</h3>
+                            <p>
+                                Tanpa jejak audit, klaim tentang siapa menerima peringatan dan kapan tidak bisa
+                                diverifikasi setelah kejadian.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section tight" id="lapisan">
+                <div class="wrap">
+                    <div class="section-head">
+                        <p class="eyebrow">Pendekatan</p>
+                        <h2>Empat lapisan yang saling mengunci</h2>
+                        <p class="lead">
+                            GeoForceCare bukan aplikasi tunggal. Ia infrastruktur: protokol, akar kepercayaan, ledger
+                            kehadiran, dan mesin keterpaparan — dengan klien di atasnya.
+                        </p>
+                    </div>
+                    <div class="grid cols-4">
+                        <div class="card">
+                            <span class="badge slate">01</span>
+                            <h3 style="margin-top: 12px">Protokol</h3>
+                            <p>
+                                Beacon 13 byte dengan ID samaran yang berotasi tiap 15 menit, terenkripsi dan
+                                terautentikasi. Ponsel tidak membocorkan identitas pendaki.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <span class="badge slate">02</span>
+                            <h3 style="margin-top: 12px">Akar kepercayaan</h3>
+                            <p>
+                                Kunci akar Ed25519, sertifikat perangkat P-256 di Android Keystore, daftar pencabutan,
+                                dan log transparansi berantai hash.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <span class="badge slate">03</span>
+                            <h3 style="margin-top: 12px">Ledger kehadiran</h3>
+                            <p>
+                                Bundel observasi 27 byte berpindah antar ponsel (data mule), diunggah saat ada jaringan,
+                                dan diakui lewat tanda terima Merkle.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <span class="badge slate">04</span>
+                            <h3 style="margin-top: 12px">Mesin keterpaparan</h3>
+                            <p>
+                                Zona resmi MAGMA dipotong dengan perkiraan posisi, menghasilkan ekspektasi jumlah orang
+                                terpapar dan prioritas pencarian.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section" id="fitur">
+                <div class="wrap">
+                    <div class="section-head">
+                        <p class="eyebrow">Fitur</p>
+                        <h2>Yang dikerjakan GeoForceCare</h2>
+                        <p class="lead">Semua fitur bekerja tanpa hardware tambahan dan tanpa bergantung pada sinyal di jalur.</p>
+                    </div>
+                    <div class="grid cols-2">
+                        <div class="card">
+                            <h3>Cek rute sebelum naik</h3>
+                            <p>
+                                Saat booking, rute dibandingkan dengan zona resmi yang berlaku. Hasilnya peringatan
+                                berbasis teks rekomendasi MAGMA apa adanya — bukan izin pendakian.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Peringatan bertanda tangan lewat mesh</h3>
+                            <p>
+                                Peringatan resmi disegel Ed25519, disebar antar ponsel lewat BLE, dan ditolak jika tanda
+                                tangan tidak valid atau sudah kedaluwarsa.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Hitungan kehadiran seketika</h3>
+                            <p>
+                                Posko melihat ekspektasi jumlah orang di dalam zona, bukan daftar nama. Tidak ada NIK di
+                                ledger; hanya token booking.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Deteksi non-responder</h3>
+                            <p>
+                                Setelah peringatan, posko melihat siapa yang bergerak menjauh dan siapa yang diam, lengkap
+                                dengan kurva waktu respons.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Prakiraan baterai</h3>
+                            <p>
+                                Model deret waktu memperkirakan kapan ponsel akan habis, agar prioritas SAR memperhitungkan
+                                daya yang tersisa.
+                            </p>
+                        </div>
+                        <div class="card">
+                            <h3>Audit yang bisa diperiksa</h3>
+                            <p>
+                                Setiap penerbitan kunci, pencabutan, dan peringatan masuk log transparansi. Penolakan
+                                beacon dihitung per alasan, bukan disembunyikan.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section tight" id="cara-kerja">
+                <div class="wrap">
+                    <div class="section-head">
+                        <p class="eyebrow">Cara kerja</p>
+                        <h2>Dari kawah sampai posko</h2>
+                    </div>
+                    <ol class="steps">
+                        <li>
+                            <div>
+                                <strong>Server mengambil status resmi</strong>
+                                <span>MAGMA Indonesia, PVMBG — disimpan apa adanya dengan waktu terbit dan waktu ambil.</span>
+                            </div>
+                        </li>
+                        <li>
+                            <div>
+                                <strong>Perangkat pendaki diaktivasi</strong>
+                                <span>Kunci perjalanan diturunkan server, disimpan terbungkus Android Keystore.</span>
+                            </div>
+                        </li>
+                        <li>
+                            <div>
+                                <strong>Ponsel memancarkan beacon</strong>
+                                <span>13 byte, ID berotasi, berisi segmen jalur dan status penting seperti SOS.</span>
+                            </div>
+                        </li>
+                        <li>
+                            <div>
+                                <strong>Ponsel lain menitipkan catatan</strong>
+                                <span>Observasi 27 byte disimpan dan dibawa turun (data mule) sampai ada jaringan.</span>
+                            </div>
+                        </li>
+                        <li>
+                            <div>
+                                <strong>Posko membaca keadaan</strong>
+                                <span>Bundel diverifikasi, dideduplikasi, dan diakui dengan tanda terima Merkle.</span>
+                            </div>
+                        </li>
+                    </ol>
+                </div>
+            </section>
+
+            <section class="section" id="pilar">
+                <div class="wrap">
+                    <div class="section-head">
+                        <p class="eyebrow">EWS 4 pilar</p>
+                        <h2>Membagi peran dengan jelas</h2>
+                        <p class="lead">GeoForceCare mengambil pilar yang belum tergarap, dan tidak mengambil alih wewenang PVMBG.</p>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Pilar</th>
+                                    <th>Pemilik</th>
+                                    <th>Peran</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>1. Pengetahuan risiko</strong></td>
+                                    <td>GeoForceCare</td>
+                                    <td>Cek rute terhadap zona resmi, peta keterpaparan.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>2. Pemantauan &amp; prakiraan</strong></td>
+                                    <td>PVMBG</td>
+                                    <td>Status dan rekomendasi MAGMA dipakai apa adanya; GFC tidak punya model gunung.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>3. Diseminasi</strong></td>
+                                    <td>GeoForceCare</td>
+                                    <td>Peringatan bertanda tangan menyebar lewat mesh ke jalur tanpa sinyal.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>4. Kesiapan respons</strong></td>
+                                    <td>GeoForceCare</td>
+                                    <td>Headcount seketika, verifikasi bergerak/diam, prioritas SAR.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section class="section tight">
+                <div class="wrap">
+                    <div class="cta-band">
+                        <div>
+                            <h2>Bawa GeoForceCare ke ponsel Anda</h2>
+                            <p>
+                                Aplikasi Android tersedia lewat GitHub Releases. Setelah dipasang, izinkan Bluetooth dan
+                                lokasi agar node mesh dapat bekerja.
+                            </p>
+                        </div>
+                        <div class="actions" style="margin-top: 0">
+                            <a
+                                class="button ghost"
+                                href="https://github.com/dhimpi/geoforcecare/releases/latest"
+                                rel="noreferrer noopener"
+                                target="_blank"
+                                >Unduh APK</a
+                            >
+                            <a
+                                class="button ghost"
+                                href="https://github.com/dhimpi/geoforcecare"
+                                rel="noreferrer noopener"
+                                target="_blank"
+                                >Repositori</a
+                            >
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <div class="wrap">
+                <div class="footer-grid">
+                    <div>
+                        <a class="brand" href="/">
+                            <span class="brand-mark" aria-hidden="true">G</span>
+                            <span>
+                                GeoForceCare
+                                <small>Infrastruktur kehadiran</small>
+                            </span>
+                        </a>
+                        <p style="margin-top: 12px">
+                            Proyek untuk MAGMA API Hack 2026. Dibangun dengan Rust, PostgreSQL/PostGIS, dan Android
+                            Kotlin.
+                        </p>
+                    </div>
+                    <div>
+                        <p class="footer-title">Halaman</p>
+                        <p><a href="/profil.html">Profil proyek</a></p>
+                        <p><a href="/unduh.html">Unduh APK</a></p>
+                        <p><a href="/#fitur">Fitur</a></p>
+                    </div>
+                    <div>
+                        <p class="footer-title">Tautan</p>
+                        <p>
+                            <a
+                                href="https://github.com/dhimpi/geoforcecare"
+                                rel="noreferrer noopener"
+                                target="_blank"
+                                >GitHub</a
+                            >
+                        </p>
+                        <p>
+                            <a
+                                href="https://github.com/dhimpi/geoforcecare/releases/latest"
+                                rel="noreferrer noopener"
+                                target="_blank"
+                                >Rilis APK</a
+                            >
+                        </p>
+                        <p>
+                            <a href="https://magma.esdm.go.id" rel="noreferrer noopener" target="_blank"
+                                >MAGMA Indonesia</a
+                            >
+                        </p>
+                    </div>
+                </div>
+                <p class="disclaimer">
+                    <strong>Bukan kanal peringatan resmi PVMBG.</strong> Status dan rekomendasi gunung api ditampilkan
+                    apa adanya dari MAGMA Indonesia, PVMBG. GeoForceCare tidak menerbitkan status gunung api, tidak
+                    memprakirakan erupsi, dan tidak mengeluarkan perintah evakuasi. Perintah evakuasi adalah wewenang
+                    BPBD/pemerintah daerah.
+                </p>
+                <p class="note">© <span data-year>2026</span> GeoForceCare.</p>
+            </div>
+        </footer>
+
+        <script src="/assets/site.js" type="module"></script>
+    </body>
+</html>
