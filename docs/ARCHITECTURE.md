@@ -107,3 +107,17 @@ web apa pun; bila spike Laravel Rust gagal, hanya kulitnya yang diganti (`apps/w
 > Catatan verifikasi: test integrasi nyata ada di `apps/web/tests/api.rs` (butuh PostgreSQL/PostGIS
 > lokal via `docker compose up -d db` dan `PGSSLMODE=disable`). Seluruh skenario DB dijalankan berurutan
 > dalam satu `#[laravel::test]` agar berbagi satu pool koneksi.
+
+### 6.1 Startup, `migrate`, dan nilai uji
+
+`apps/web` me-resolve `TrustAnchors` saat boot. Di luar `APP_ENV=testing`, boot
+gagal bila `GFC_ROOT_SEED`, `GFC_REGION_SEED`, `GFC_RECEIPT_SEED`,
+`GFC_ADMIN_TOKEN`, atau `DATABASE_URL` kosong; nilai uji yang diketahui (seed
+`1111…`/`2222…`/`3333…` dan token `test-admin-token`/`ci-test-admin-token`) juga
+ditolak karena bila dipakai di deployment, akar kepercayaan/token admin menjadi
+publik. Pesan error hanya menyebut nama variabel.
+
+Karena perintah konsol juga mem-boot aplikasi, **`cargo run -- migrate` menuntut
+trust anchor yang sama** (ketiga seed selalu wajib; token admin dan `DATABASE_URL`
+wajib di luar testing). CI job test menyetel `APP_ENV=testing`, sehingga seed uji
+repo sah dipakai untuk migrasi DB test. Lihat `apps/web/tests/startup.rs`.

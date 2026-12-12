@@ -56,15 +56,17 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      # Dibaca apps/web/src/config/database.rs (DATABASE_URL).
+      # Job ini adalah lingkungan test: set APP_ENV=testing agar startup guard
+      # non-testing tidak berlaku. `cargo run -- migrate` tetap mem-boot aplikasi
+      # dan tetap butuh ketiga seed (decode_seed selalu berjalan), jadi seed uji
+      # repo dipakai di sini — sah karena APP_ENV=testing. Admin token dan
+      # DATABASE_URL (dibaca apps/web/src/config/database.rs) hanya yang kedua
+      # yang diperlukan; test mengatur token sendiri lewat src/testing.rs.
+      APP_ENV: testing
       DATABASE_URL: postgres://gfc:gfc@localhost:5432/gfc_web_test
-      # Nilai dummy non-rahasia: `cargo run -- migrate` mem-boot aplikasi, dan di
-      # luar APP_ENV=testing startup menolak berjalan tanpa trust anchor + admin
-      # token. Test sendiri memakai seed dari src/testing.rs, bukan nilai ini.
       GFC_ROOT_SEED: "1111111111111111111111111111111111111111111111111111111111111111"
       GFC_REGION_SEED: "2222222222222222222222222222222222222222222222222222222222222222"
       GFC_RECEIPT_SEED: "3333333333333333333333333333333333333333333333333333333333333333"
-      GFC_ADMIN_TOKEN: ci-test-admin-token
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

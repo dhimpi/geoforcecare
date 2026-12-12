@@ -38,8 +38,19 @@ docker compose exec db psql -U gfc -d postgres -c 'ALTER ROLE gfc CREATEDB'
 
 Di luar `APP_ENV=testing`, server **menolak boot** bila `GFC_ROOT_SEED`,
 `GFC_REGION_SEED`, `GFC_RECEIPT_SEED`, `GFC_ADMIN_TOKEN`, atau `DATABASE_URL`
-kosong. Pesan error hanya menyebut nama variabel, tidak pernah nilainya, dan tidak
-ada fallback ke seed test. Dijaga oleh `tests/startup.rs`.
+kosong. Selain itu nilai uji yang diketahui juga **ditolak** di luar testing:
+seed repo `1111…`/`2222…`/`3333…`, token `test-admin-token` dan `ci-test-admin-token`.
+Pesan error hanya menyebut nama variabel, tidak pernah nilainya, dan tidak ada
+fallback ke seed test. Dijaga oleh `tests/startup.rs`.
+
+`cargo run -- migrate` ikut mem-boot aplikasi, jadi migrasi juga menuntut trust
+anchor yang sama (ketiga seed selalu wajib; token admin dan `DATABASE_URL` wajib
+di luar testing). Di CI job test menyetel **`APP_ENV=testing`** sehingga guard
+non-testing tidak berlaku sementara seed uji repo sah dipakai.
+
+> Konsekuensi lokal: `.env` dev yang masih memakai seed `1111…`/`2222…`/`3333…`
+> dengan `APP_ENV=local` kini gagal start. Ganti seed-nya, atau jalankan alat
+> dev dengan `APP_ENV=testing`.
 
 ---
 

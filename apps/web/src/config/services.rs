@@ -21,6 +21,7 @@ async fn trust_anchors(config: Section<Gfc>) -> laravel::Result<TrustAnchors> {
     // value, and there is no fallback to the testing seeds.
     require_outside_testing(&config, "GFC_ADMIN_TOKEN", config.admin_token.as_deref())?;
     require_outside_testing(&config, "DATABASE_URL", config.database_url.as_deref())?;
+    reject_known_test_values(&config)?;
 
     let root_seed = decode_seed("GFC_ROOT_SEED", config.root_seed.as_deref())?;
     let region_seed = decode_seed("GFC_REGION_SEED", config.region_seed.as_deref())?;
@@ -63,6 +64,47 @@ fn require_outside_testing(config: &Gfc, name: &str, value: Option<&str>) -> lar
         )));
     }
     Ok(())
+}
+
+/// Seeds and admin tokens that ship with the repo for tests/CI. Reusing them
+/// outside `APP_ENV=testing` would give a deployment a publicly known root key
+/// or admin token, so startup refuses them. The error names the variable only.
+const TEST_ROOT_SEED: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const TEST_REGION_SEED: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const TEST_RECEIPT_SEED: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+const TEST_ADMIN_TOKENS: [&str; 2] = ["test-admin-token", "ci-test-admin-token"];
+
+fn reject_known_test_values(config: &Gfc) -> laravel::Result<()> {
+    if config.app_env.trim().eq_ignore_ascii_case("testing") {
+        return Ok(());
+    }
+
+    let seeds = [
+        ("GFC_ROOT_SEED", config.root_seed.as_deref(), TEST_ROOT_SEED),
+        ("GFC_REGION_SEED", config.region_seed.as_deref(), TEST_REGION_SEED),
+        ("GFC_RECEIPT_SEED", config.receipt_seed.as_deref(), TEST_RECEIPT_SEED),
+    ];
+    for (name, value, known) in seeds {
+        if value.is_some_and(|value| value.trim().eq_ignore_ascii_case(known)) {
+            return Err(known_test_value(name));
+        }
+    }
+
+    if config.admin_token.as_deref().is_some_and(|value| {
+        TEST_ADMIN_TOKENS
+            .iter()
+            .any(|token| value.trim().eq_ignore_ascii_case(token))
+    }) {
+        return Err(known_test_value("GFC_ADMIN_TOKEN"));
+    }
+
+    Ok(())
+}
+
+fn known_test_value(name: &str) -> laravel::Error {
+    laravel::Error::msg(format!(
+        "{name} must not use a known test value when APP_ENV is not testing"
+    ))
 }
 
 /// Parses `GFC_OPERATING_MODE`. Defaults to SIMULASI; `LIVE` must be explicit.
