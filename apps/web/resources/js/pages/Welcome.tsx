@@ -9,11 +9,13 @@ interface Props {
 // Release assets are configured at build time. Both variables may point to
 // separate APKs (hiker / krb_resident); until those variants are published they
 // fall back to the current demo build of the same app.
-const FALLBACK_APK_URL =
-    'https://github.com/dhimpi/geoforcecare/releases/download/v0.1.2/geoforcecare-0.1.2-debug.apk';
+const FALLBACK_APK_URLS = {
+    hiker: 'https://github.com/dhimpi/geoforcecare/releases/download/v0.2.0/geoforcecare-hiker-0.2.0-debug.apk',
+    krb_resident: 'https://github.com/dhimpi/geoforcecare/releases/download/v0.2.0/geoforcecare-krb-0.2.0-debug.apk',
+} as const;
 const APK_URLS: Record<'hiker' | 'krb_resident', string> = {
-    hiker: import.meta.env.VITE_APK_HIKER_URL || FALLBACK_APK_URL,
-    krb_resident: import.meta.env.VITE_APK_KRB_URL || FALLBACK_APK_URL,
+    hiker: import.meta.env.VITE_APK_HIKER_URL || FALLBACK_APK_URLS.hiker,
+    krb_resident: import.meta.env.VITE_APK_KRB_URL || FALLBACK_APK_URLS.krb_resident,
 };
 
 const DOWNLOADS = [
