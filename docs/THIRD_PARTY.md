@@ -18,8 +18,9 @@ pemeriksaan otomatis: `just audit` (`cargo deny check licenses advisories`, `pip
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | runtime | gfc-protocol, gfc-magma |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | runtime | gfc-protocol, gfc-ffi, gfc-magma |
 | reqwest | 0.13.5 | MIT OR Apache-2.0 | runtime | gfc-magma — HTTPS ke API MAGMA; TLS rustls 0.23.48 (Apache-2.0 OR ISC OR MIT) + aws-lc-rs 1.19.0 (ISC AND (Apache-2.0 OR ISC)), sertifikat via rustls-platform-verifier 0.7.1 (MIT OR Apache-2.0) |
-| serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | runtime | gfc-magma (respons login, state token) |
-| tokio | 1.54.1 | MIT | runtime | gfc-magma (fitur `time`: jeda antar-request) |
+| serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | runtime | gfc-magma (respons login, state token, model respons JSON; fitur `rc`) |
+| roxmltree | 0.21.2 | MIT OR Apache-2.0 | runtime | gfc-magma — membaca feed Atom dan CAP 1.2 (DTD ditolak) |
+| tokio | 1.54.1 | MIT | runtime | gfc-magma (fitur `rt`, `sync`, `time`, `macros`: poller latar belakang, jeda antar-request) |
 | uniffi | 0.33.0 | MPL-2.0 | runtime | gfc-ffi |
 | tonic | 0.14.9 | MIT | runtime | gfc-rpc |
 | tonic-prost | 0.14.9 | MIT | runtime | gfc-rpc |

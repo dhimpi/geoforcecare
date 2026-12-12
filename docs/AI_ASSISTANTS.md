@@ -66,6 +66,46 @@ Verifikasi yang dijalankan: `cargo fmt --check` dan `cargo clippy --workspace --
 (tidak ada temuan). Yang **tidak** dijalankan: `just check` (`just` belum terpasang), gitleaks dan
 `cargo deny`/`cargo audit` (belum terpasang; CI menjalankannya).
 
+### 2026-12-12 — poller `gfc-magma` (ADR-0004)
+
+Instruksi tim: membangun poller `gfc-magma` sesuai tabel ADR-0004 (interval per endpoint, cache
+single-flight, `Attributed<T>`, deteksi perubahan: entri CAP baru, selisih `status-date`, laporan khusus
+baru).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `crates/gfc-magma/src` | `attributed.rs`, `source.rs` (trait `MagmaSource`, `FixtureSource`), `schedule.rs`, `models.rs`, `cap.rs`, `changes.rs`, `hub.rs` (`MagmaHub`), `testdata.rs` (payload sintetis); `client.rs` + `has_usable_token`; `token.rs`: import khusus Unix dipindah (sama persis dengan perbaikan di PR #1) | [ISI] |
+| `crates/gfc-magma/tests/local_samples.rs` | Test parser terhadap respons MAGMA asli yang tersimpan lokal (`#[ignore]`; data tidak di-commit) | [ISI] |
+| `crates/gfc-magma/examples/poll.rs` | Uji cepat poller terhadap API sungguhan | [ISI] |
+| Dokumen | `COMPLIANCE.md` (A4, A5, B1, B3, B4, B7), `THIRD_PARTY.md` (roxmltree), `README.md`, `ARCHITECTURE.md` | [ISI] |
+
+Permintaan ke MAGMA: satu kali `examples/poll` selama 70 detik dengan token tersimpan (tanpa login):
+5 permintaan `/api/v2` + 2 permintaan feed CAP publik, jeda ≥ 3 detik.
+
+Verifikasi yang dijalankan: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+(lulus), `cargo test --workspace --no-fail-fast` di Windows (121 lulus, 1 diabaikan: test sampel lokal;
+5 gagal: test `config.rs` lama yang memakai path Unix, hanya gagal di Windows dan sudah diperbaiki di
+PR #1; ke-62 test baru lulus), test sampel lokal dijalankan terpisah (lulus: 69 gunung di `status-date`/`volcano/list`/`var`,
+feed 50 entri, rekomendasi VEN sama byte-for-byte dengan `instruction` CAP), rustdoc `gfc-magma` dengan
+`-D warnings`. Yang **tidak** dijalankan: `just check`, gitleaks, `cargo deny`/`cargo audit` (CI).
+
+Lanjutan (12 Des), atas permintaan tim: cache hub disimpan ke disk supaya data terakhir tetap tampil
+setelah restart dan setelah kredensial berakhir (ADR-0004 §3.7).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `crates/gfc-magma/src/persist.rs` + `hub.rs` | Cache disk per mode (`MAGMA_CACHE_DIR`) yang dimuat saat start; jawaban yang masih segar menunda polling pertama; `token.rs`/`config.rs`: helper berkas privat dan `expand_path` dipakai bersama di dalam crate | [ISI] |
+| Konfigurasi | `.env.example` + `MAGMA_CACHE_DIR`; `.env` lokal ditambah satu baris `MAGMA_CACHE_DIR` (nilai lain tidak ditampilkan) | [ISI] |
+| Dokumen | `COMPLIANCE.md` (A9, B4, B7), `SECURITY.md` §5.1 butir 6, `README.md`, `ARCHITECTURE.md` | [ISI] |
+
+Permintaan ke MAGMA: `examples/poll` dua kali berturut-turut dengan `MAGMA_CACHE_DIR`: 20 detik
+(4 permintaan `/api/v2` + 1 feed CAP), lalu 8 detik setelah restart (0 permintaan; 5 jawaban dimuat dari
+disk dengan waktu diambil aslinya). Berkas cache dipindai: tidak ada nilai kredensial atau token.
+
+Verifikasi: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, rustdoc
+`gfc-magma` dengan `-D warnings` (lulus); `cargo test --workspace --no-fail-fast` di Windows: 135 lulus,
+1 diabaikan, 5 gagal (test `config.rs` lama yang sama seperti di atas); ke-14 test baru cache disk lulus.
+
 ## Aturan tim untuk penggunaan berikutnya
 
 1. Catat setiap sesi baru di "Log penggunaan" (tanggal, bagian, ringkasan).

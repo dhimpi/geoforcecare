@@ -174,7 +174,7 @@ pub(crate) fn save_raw(path: &Path, bytes: &[u8]) -> Result<(), MagmaError> {
     write_private_atomic(path, bytes)
 }
 
-fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), MagmaError> {
+pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), MagmaError> {
     let dir = path
         .parent()
         .ok_or_else(|| MagmaError::Io("path state tidak punya folder induk".into()))?;
@@ -188,7 +188,7 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), MagmaError> {
 }
 
 #[cfg(unix)]
-fn create_private_dir(dir: &Path) -> Result<(), MagmaError> {
+pub(crate) fn create_private_dir(dir: &Path) -> Result<(), MagmaError> {
     use std::os::unix::fs::DirBuilderExt;
     if dir.is_dir() {
         return Ok(());
@@ -201,7 +201,7 @@ fn create_private_dir(dir: &Path) -> Result<(), MagmaError> {
 }
 
 #[cfg(not(unix))]
-fn create_private_dir(dir: &Path) -> Result<(), MagmaError> {
+pub(crate) fn create_private_dir(dir: &Path) -> Result<(), MagmaError> {
     fs::create_dir_all(dir)
         .map_err(|e| MagmaError::Io(format!("gagal membuat folder ({})", e.kind())))
 }
@@ -231,7 +231,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), MagmaError> {
 }
 
 #[cfg(unix)]
-fn ensure_private(path: &Path) -> Result<(), MagmaError> {
+pub(crate) fn ensure_private(path: &Path) -> Result<(), MagmaError> {
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(path)
         .map_err(|e| MagmaError::Io(format!("gagal membaca izin ({})", e.kind())))?
@@ -247,7 +247,7 @@ fn ensure_private(path: &Path) -> Result<(), MagmaError> {
 }
 
 #[cfg(not(unix))]
-fn ensure_private(_path: &Path) -> Result<(), MagmaError> {
+pub(crate) fn ensure_private(_path: &Path) -> Result<(), MagmaError> {
     Ok(())
 }
 

@@ -44,7 +44,7 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
 | Rekaman observasi relay 27 byte + ID deterministik (unggahan idempoten) | ✅ `crates/gfc-protocol` |
 | Binding Android (UniFFI → Kotlin) untuk protokol | ✅ `crates/gfc-ffi` (aplikasi Android: Hari 2) |
 | Kontrak gRPC inti ↔ layanan ML + klien/servernya | ✅ kerangka (`proto/`, `gfc-rpc`, `ml/`) |
-| Adapter MAGMA: guard login 1×/jam, token 0600 dipakai ulang, daftar putih 43 endpoint resmi, jeda ≥ 1 s | ✅ `crates/gfc-magma` (cache single-flight, kuota harian, `Attributed<T>`: ⏳ Hari 1) |
+| Adapter MAGMA: guard login 1×/jam, token 0600 dipakai ulang, daftar putih 43 endpoint resmi, jeda ≥ 1 s; poller jadwal ADR-0004, cache single-flight, `Attributed<T>`, deteksi perubahan status/letusan/laporan khusus | ✅ `crates/gfc-magma` (integrasi ke `apps/web`: ⏳) |
 | Akar kepercayaan Ed25519, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert` | ⏳ Hari 1 |
 | Ledger: ingest bundel, verifikasi, dedup, tanda terima Merkle | ⏳ Hari 2 |
 | Cek keterpaparan rute saat booking, headcount per zona | ⏳ Hari 2 |
@@ -72,6 +72,14 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
   dihormati lewat `Retry-After`.
 - **Cache wajib**, TTL ≥ 3 s (bawaan 60 s, `MAGMA_CACHE_TTL_SECS`), satu fetch bersama untuk semua
   request. Data lebih tua dari `MAGMA_STALE_AFTER_SECS` ditandai **"mungkin tidak terkini"**.
+- **Jadwal polling** ([ADR-0004](docs/adr/0004-pemakaian-magma.md)): `status-date` dan feed CAP tiap
+  60 s, laporan khusus tiap 10 menit, VAR tiap 15 menit, daftar gunung api tiap 6 jam (1.684 permintaan
+  `/api/v2`/hari menurut jadwal). Detail letusan (CAP VEN + VEN) diambil sekali per entri feed baru.
+  Uji cepat terhadap API sungguhan, memakai token tersimpan tanpa login:
+  `cargo run -q -p gfc-magma --example poll -- 70`.
+- **Cache disk** (`MAGMA_CACHE_DIR`, di luar repo): jawaban terakhir dimuat lagi saat restart, dan jawaban
+  yang masih lebih muda dari intervalnya tidak diminta ulang. Setelah kredensial berakhir, data terakhir
+  tetap tampil berlabel "mungkin tidak terkini".
 - **Atribusi:** setiap tampilan memuat sumber "MAGMA Indonesia, PVMBG", waktu terbit, waktu diambil,
   dan penyangkalan "Bukan kanal peringatan resmi PVMBG". Teks status/rekomendasi disalin byte-for-byte.
 - Tidak ada fuzzing, scanning, load test, atau uji penetrasi terhadap API MAGMA/sistem PVMBG.
