@@ -8,6 +8,7 @@ pub mod ml_battery;
 pub mod models;
 pub mod repositories;
 pub mod routes;
+pub mod sar_priority;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;

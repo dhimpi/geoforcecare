@@ -164,11 +164,18 @@ Lihat [`data/LICENSES.md`](../data/LICENSES.md) (OSM ODbL; DEM belum diverifikas
 
 ## Image Docker
 
-Sumber: Docker Hub.
+Sumber: Docker Hub, kecuali `uv` (GitHub Container Registry). Image selain `postgis/postgis`
+dipakai oleh stack server `deploy/compose.yml` (lihat `deploy/README.md`).
 
 | Image | Tag | Isi & lisensi |
 |---|---|---|
 | `postgis/postgis` | `18-3.7` | PostgreSQL 18 (PostgreSQL License) + PostGIS 3.7 (GPL-2.0-or-later); dipakai sebagai layanan terpisah, tidak ditautkan ke kode GFC |
+| `caddy` | `2` | Caddy, reverse proxy HTTPS (Apache-2.0); opsional, profil `https` |
+| `node` | `22-bookworm-slim` | Node.js (MIT); hanya tahap build aset frontend |
+| `rust` | `1-bookworm` | Toolchain Rust (MIT OR Apache-2.0); hanya tahap build biner web |
+| `debian` | `bookworm-slim` | Runtime biner web (paket Debian, lisensi per paket); ditambah `ca-certificates`, `curl` (MIT-style) |
+| `python` | `3.12-slim-bookworm` | Runtime layanan ML (PSF-2.0 + paket Debian) |
+| `ghcr.io/astral-sh/uv` | `0.13` | uv (MIT OR Apache-2.0); hanya menyalin biner `uv` ke image ML |
 
 ## Alat pengembangan (tidak ikut runtime)
 

@@ -1,5 +1,6 @@
 package id.geoforcecare.sync
 
+import id.geoforcecare.activation.ActivationPayload
 import android.Manifest
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -44,7 +45,18 @@ class BundleUploadTest {
         assumeTrue("argumen bookingToken/tripIdHex/deviceKeyHex diperlukan", booking != null && tripId != null && deviceKey != null)
 
         if (!repository.isActivated) {
-            val activated = runBlocking { repository.activate(booking!!, tripId!!, deviceKey!!, "Marapi") }
+            val payload = ActivationPayload(
+                version = 1,
+                kind = repository.variant.kind,
+                apiBaseUrl = args.getString("apiBaseUrl"),
+                tripIdHex = tripId,
+                volcanoCode = args.getString("volcanoCode") ?: "MAR",
+                epochStart = null,
+                epochEnd = null,
+                bookingToken = booking,
+                deviceKeyHex = deviceKey,
+            )
+            val activated = runBlocking { repository.activate(payload, booking, deviceKey, null) }
             assertTrue("aktivasi ke backend gagal: ${activated.exceptionOrNull()?.message}", activated.isSuccess)
         }
 
@@ -81,9 +93,14 @@ class BundleUploadTest {
         val signature = DeviceSigner.sign(repository.deviceKeys, digest)
         assertTrue("tanda tangan perangkat harus tersedia", signature != null)
 
+        // The receipt is verified against the signer key from /sync, so sync first.
+        val synced = runBlocking { repository.sync() }
+        assertTrue("sinkronisasi gagal: ${synced.exceptionOrNull()?.message}", synced.isSuccess)
+
         val result = runBlocking {
-            repository.apiUpload(cert!!, 1, record, signature!!)
+            repository.apiUpload(cert!!, 1, record, signature!!, digest)
         }
         assertTrue("server harus menerima bundel: ${result.exceptionOrNull()?.message}", result.isSuccess)
+        assertTrue("tanda terima harus terverifikasi", result.getOrThrow().startsWith("receipt-"))
     }
 }

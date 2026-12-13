@@ -13,9 +13,11 @@ dipakai sebagai alat bantu pengembangan.
 |---|---|---|---|
 | Claude Code (Anthropic) | Claude Opus 4.6 | CLI Claude Code | commit Dimas Setia Adi di PR #1 (lihat trailer `Co-Authored-By`) |
 | Claude Code (Anthropic) | Claude Opus 5.5 | aplikasi desktop Claude (tab Code) / CLI | sesi 2026-12-09 — 2026-12-12; commit Rafiqalha di PR #1 |
+| Claude Code (Anthropic) | Claude Opus 5.5 | aplikasi desktop Claude (tab Code) | sesi 2026-12-12 — 2026-12-13; commit Dimas Setia Adi mulai `2759992` (tindak lanjut review PR #1, PR #3, PR #6) |
 
 Model dicatat dari trailer `Co-Authored-By` pada riwayat commit: commit Dimas Setia Adi yang
-dibantu asisten memakai **Claude Opus 4.6**, sedangkan commit Rafiqalha memakai **Claude Opus 5.5**.
+dibantu asisten sampai `c8b57fe` memakai **Claude Opus 4.6**, dan mulai `2759992` memakai
+**Claude Opus 5.5**; commit Rafiqalha memakai **Claude Opus 5.5**.
 
 ## Log penggunaan
 
@@ -221,6 +223,32 @@ pengembangan), lalu langsung menyempurnakannya. Basis: `dhimpi/trust-ledger-web`
 Permintaan ke MAGMA: tidak ada (koordinat Marapi dan teks rekomendasi dari cache lokal 10 Des). Permintaan keluar lain:
 GitHub (artefak CI), crates.io, Google Maven, Maven Central (metadata lisensi), dan api.osv.dev
 (pra-cek advisory; hanya nama dan versi paket).
+
+### 2026-12-12 s.d. 2026-12-13 — tindak lanjut review PR #1, integrasi PR #3, simulator PR #6
+
+Instruksi tim (Dimas Setia Adi): memverifikasi 15 temuan review Rafiqalha atas PR #1 lalu
+memperbaikinya, menggabungkan branch Rafiqalha (`rafiqalha/magma-web`) dan Rama
+(`integrasi-ui`), memperbaiki temuan simulator dari daftar tugas 13 Des, serta memperbarui laporan.
+Model asisten: **Claude Opus 5.5** (trailer `Co-Authored-By`). Kolom "Ditinjau oleh" mencatat
+anggota yang memeriksa dan, bila ada, approve di GitHub.
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| Temuan P0 PR #1 (`2759992`, `b4d3a1c`, `b223b9c`, `0e04450`, `398e45c`) | Parser zona hanya untuk pola ketat; LIVE `booking/check`/`headcount`/`alerts/issue` hanya dari `MagmaHub`, kawah dari `volcano/list`; autentikasi `trips/register` dan `devices/activate`, `booking_token` disimpan sebagai SHA-256; poller MAGMA hanya di proses `serve`; label "Tanggal berlaku" | Dimas Setia Adi. Masuk `master` lewat merge `integrasi-ui` tanpa approve ulang (review awal Rafiqalha: request changes) |
+| Temuan P1/P2 PR #1 (`c1c44f7`, `bee20c8`, `884714a`) | Revokasi kumulatif, trigger append-only, `409` untuk `alert_id` ganda, penolakan unik per rekaman, append log berkunci; buang fitur `redis`/`sqs`, throttle + batas body semua route; ADR-0006 dan klaim dokumen disesuaikan | Dimas Setia Adi; approve PR #3: Rafiqalha, Rama-coder-front |
+| Integrasi baterai (`3405e00`, `1c7652c`, `e82f46e`) | Merge `rafiqalha/magma-web` (konflik `routes/api.rs`, `.env.example`, `ARCHITECTURE.md`); `battery/forecast` dengan `trip_id` wajib token admin, kuota inferensi, galat dan path socket tidak bocor, riwayat satu titik per `beacon_id`; test kontrak `/sync` diperbarui (CI `master` merah) | Dimas Setia Adi; approve PR #3: Rafiqalha, Rama-coder-front |
+| Integrasi frontend dan Android (`5727b47`) | Merge `integrasi-ui`; font dibundel `@fontsource` (tanpa CDN); waktu terbit alert LIVE wajib diisi dari laporan MAGMA; pesan galat Posko; ADR-0007; hasil uji ML server di `ml/README.md` | Dimas Setia Adi; approve PR #3: Rafiqalha, Rama-coder-front |
+| Simulator (`c498aff`, `a64ac08`) | `SimTrail` sebagai `TrailLocator` sintetis sehingga relay-jauh ditolak `implausible`; tiap serangan mengenai pendaki sendiri, simulasi ditolak bila pendaki kurang; rincian per alasan di keluaran | Dimas Setia Adi; review isi PR #6: Rafiqalha (dua catatan, keduanya diperbaiki; approve tidak tercatat di GitHub) |
+| Dokumen (`92670bb`, `3b63fe2`, `434e009`, `f4ad52b`, sesi ini) | Isu fixture FFI ditutup; ADR-0008 (dependensi `gfc-sim`/`gfc-ffi`); `docs/audits/laporan.docx`; log ini | Dimas Setia Adi |
+| Review PR #4 dan #5 (di GitHub, bukan file repo) | Review isi + uji gabungan PR #4; approve PR #5 dari akun Dimas Setia Adi atas permintaannya | Dimas Setia Adi |
+
+Permintaan ke MAGMA: tidak ada. Uji layanan ML dijalankan oleh agen lain di server Linux milik tim
+(tanpa DB, server web, Docker, atau sudo); hasilnya dicatat di `ml/README.md`.
+
+Verifikasi pada `master` `54774a4` (13 Des): `cargo fmt --all --check` dan
+`cargo clippy --workspace --all-targets -- -D warnings` lulus di root dan `apps/web`;
+`cargo test --workspace` **181 lulus, 2 diabaikan**; `apps/web` **50 lulus** pada DB uji
+`gfc_web_test` (DB dev tidak disentuh); `tsc --noEmit` lulus; gitleaks **93 commit, tidak ada temuan**.
 
 ## Aturan tim untuk penggunaan berikutnya
 
