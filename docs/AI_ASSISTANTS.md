@@ -14,10 +14,15 @@ dipakai sebagai alat bantu pengembangan.
 | Claude Code (Anthropic) | Claude Opus 4.6 | CLI Claude Code | commit Dimas Setia Adi di PR #1 (lihat trailer `Co-Authored-By`) |
 | Claude Code (Anthropic) | Claude Opus 5.5 | aplikasi desktop Claude (tab Code) / CLI | sesi 2026-12-09 — 2026-12-12; commit Rafiqalha di PR #1 |
 | Claude Code (Anthropic) | Claude Opus 5.5 | aplikasi desktop Claude (tab Code) | sesi 2026-12-12 — 2026-12-13; commit Dimas Setia Adi mulai `2759992` (tindak lanjut review PR #1, PR #3, PR #6) |
+| DeepSeek (DeepSeek) | DeepSeek V4.1 Flash | agen coding OpenCode (sesi terminal) | sesi 2026-12-13; commit `83ceac6`, `5a2fd01`, `f483166`, `fda2298`, `9362b9a` serta sesi pengujian Docker/web/Android (tanpa commit) |
 
 Model dicatat dari trailer `Co-Authored-By` pada riwayat commit: commit Dimas Setia Adi yang
 dibantu asisten sampai `c8b57fe` memakai **Claude Opus 4.6**, dan mulai `2759992` memakai
 **Claude Opus 5.5**; commit Rafiqalha memakai **Claude Opus 5.5**.
+
+Baris **DeepSeek V4.1 Flash** dicatat dari sesi agen itu sendiri (asisten menyebutkan modelnya
+saat sesi berjalan), bukan dari trailer: commit `83ceac6`, `5a2fd01`, `f483166`, `fda2298`, dan
+`9362b9a` tidak memuat trailer `Co-Authored-By`. Bagian yang dibantu dicatat di log 2026-12-13.
 
 ## Log penggunaan
 
@@ -249,6 +254,25 @@ Verifikasi pada `master` `54774a4` (13 Des): `cargo fmt --all --check` dan
 `cargo clippy --workspace --all-targets -- -D warnings` lulus di root dan `apps/web`;
 `cargo test --workspace` **181 lulus, 2 diabaikan**; `apps/web` **50 lulus** pada DB uji
 `gfc_web_test` (DB dev tidak disentuh); `tsc --noEmit` lulus; gitleaks **93 commit, tidak ada temuan**.
+
+### 2026-12-13 — integrasi UI, perbaikan Android, rilis 0.3.x, dan pengujian Docker/web/Android
+
+Sesi agen **DeepSeek V4.1 Flash** (OpenCode). Permintaan ke MAGMA: **tidak ada**
+(`GFC_MAGMA_LIVE=false` sepanjang sesi; semua uji memakai SIMULASI). Kolom "Ditinjau oleh"
+sengaja diisi "menunggu tinjauan tim" sampai ada anggota yang memeriksa dan menyetujui.
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `apps/web/resources/js/pages/Posko/Index.tsx`, `resources/js/types/index.ts` (`83ceac6`) | Kartu "Prioritas SAR": daftar non-responder P1/P2/P3 dari props `responders`/`alert_at`, label "heuristik ledger, bukan prediksi", empty state; tanpa props halaman tetap menampilkan kartu penjelasan lama | Menunggu tinjauan tim |
+| `apps/web/resources/js/pages/Welcome.tsx` (`fda2298`) | Mengganti splash bawaan kerangka dengan halaman unduhan GeoForceCare: dua kartu APK, tautan konsol operator, atribusi OSM/PMTiles, penyangkalan PVMBG; logo header memakai aset ikon agar terbaca di dua tema | Menunggu tinjauan tim |
+| `android/.../ui/screens/ActivationScreen.kt` (`5a2fd01`) | Pesan galat aktivasi dipindah ke bawah tombol, tombol "Aktifkan" nonaktif sampai field wajib terisi; petunjuk `adb reverse` ditampilkan saat server tak terjangkau | Menunggu tinjauan tim |
+| `android/.../mesh/BleScanner.kt` (`f483166`) | `ScanSettings` tanpa `setCallbackType` + fallback `startScan(callback)`; memperbaiki kegagalan `Need BLUETOOTH_PRIVILEGED` pada Huawei/EMUI yang membuat node tidak pernah menerima beacon | Menunggu tinjauan tim |
+| Rilis APK v0.3.0 dan v0.3.1 (`9362b9a`, `e81119c`) | Naikkan `versionCode`/`versionName`, bangun dua APK flavor, cocokkan SHA-256 dengan aset rilis, arahkan kartu unduhan ke versi terbaru | Menunggu tinjauan tim |
+| Pengujian (tanpa commit) | Stack Docker di Windows (build 653 s; `db`/`ml`/`web` healthy, `migrate` exit 0), `smoke.sh` **17/0** dan **20/0**, 7 halaman web pada 1366 px dan 390 px, dua APK di emulator, aktivasi Pendaki + KRB, BLE dua ponsel fisik (Ponsel terdeteksi 18 dan 48; antrean unggah 4→0 dan 3→0), revokasi; hasil lengkap di laporan uji tim | Menunggu tinjauan tim |
+
+Catatan: angka pada baris pengujian berasal dari pengukuran yang dapat diulang; yang tidak dapat
+diuji di emulator (relay BLE antar-ponsel saat hanya satu perangkat, pengukuran daya, QR kamera)
+ditulis "tidak diuji" di laporan, bukan dikarang.
 
 ## Aturan tim untuk penggunaan berikutnya
 
