@@ -189,6 +189,21 @@ dan `/live/status`, lalu mencatat keputusan label tanggal level di ADR-0004.
 Permintaan ke MAGMA: tidak ada. Temuan parser zona diuji dengan menjalankan `gfc-exposure` dari commit PR
 (`c8b57fe`) terhadap teks VAR MAGMA 10 Des dari cache lokal (`data/cache/`, tidak di-commit).
 
+### 2026-12-13 (sore) — demo daring lewat Cloudflare Tunnel (ADR-0009)
+
+Instruksi tim: memasang Cloudflare Tunnel tanpa domain dulu, sesuai arahan panitia yang diteruskan
+Rafiqalha, dengan web berjalan dalam mode LIVE.
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `deploy/cloudflare-tunnel.md` | Panduan Cloudflare Tunnel (quick tunnel sekarang, named tunnel setelah ada domain), termasuk `GFC_TRUSTED_PROXIES` dari PR #8 yang harus diset di environment proses karena framework baru mengekspor `.env` setelah middleware dikonfigurasi | [ISI] |
+| `docs/adr/0009-demo-daring-cloudflare-tunnel.md`, `docs/adr/README.md` | Keputusan tunnel atas arahan panitia beserta hasil verifikasinya; pertanyaan terbuka no. 2 ditandai terjawab | [ISI] |
+| `docs/THIRD_PARTY.md`, `docs/COMPLIANCE.md` | Cloudflare dicatat sebagai layanan proprietary; baris C2 (HTTPS) | [ISI] |
+| Mesin pemegang token (bukan berkas repo) | Memasang `cloudflared` 2026.12.0 (SHA-256 dicek); menyiapkan `apps/web/.env` produksi dengan seed dan token acak; build release, migrasi, dan server LIVE di balik quick tunnel; setelah sesi asisten sebelumnya terhenti, tunnel dan server dijalankan ulang di tab terminal (alamat tunnel berganti); atas permintaan Rafiqalha, demo dibangun dari PR #8 sebelum di-merge (halaman awal baru, tautan APK v0.3.1 di `.env`), lalu kuota rate limit per pengunjung diverifikasi dengan `X-Forwarded-For` | [ISI] |
+
+Kredensial MAGMA diisi Rafiqalha sendiri; asisten tidak membaca kredensial maupun token. Permintaan ke
+MAGMA dilakukan aplikasi (`MagmaHub`), bukan oleh asisten.
+
 ### 2026-12-13 — kelengkapan berkas pengumpulan dan skenario `marapi-2023`
 
 Instruksi tim: memeriksa semua pembaruan, mencari yang masih kurang untuk pengumpulan (hari terakhir

@@ -202,6 +202,13 @@ Lisensi dicek dari metadata crate (`cargo info`) dan API GitHub per 2026-12-09.
 
 ## Layanan proprietary
 
-Tidak ada yang dipakai. Peta memakai tile PMTiles self-host dari OSM; tidak ada layanan notifikasi,
-LLM cloud, atau tunnel proprietary. Penggunaan apa pun di masa depan wajib izin tertulis panitia dan
-dicatat di sini + ADR.
+| Layanan | Dipakai untuk | Dasar |
+|---|---|---|
+| Cloudflare Tunnel (layanan Cloudflare, proprietary) | Demo daring HTTPS dari mesin tim; sementara *quick tunnel* `*.trycloudflare.com`, nanti named tunnel dengan domain tim | Arahan panitia 13 Des 2026 ([ADR-0009](adr/0009-demo-daring-cloudflare-tunnel.md)) |
+
+Klien `cloudflared` 2026.12.0 berlisensi Apache-2.0, diunduh dari rilis resmi
+<https://github.com/cloudflare/cloudflared/releases> dan dicocokkan SHA-256-nya. Klien ini alat
+deployment, tidak ditautkan ke kode GFC.
+
+Selain itu tidak ada layanan proprietary: peta memakai tile PMTiles self-host dari OSM, dan tidak ada
+layanan notifikasi atau LLM cloud. Penggunaan lain wajib izin tertulis panitia dan dicatat di sini + ADR.

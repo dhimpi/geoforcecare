@@ -11,6 +11,7 @@ Unix socket), dan server web (`apps/web`). Caddy (HTTPS) opsional.
 | `.env.example` | Template variabel; salinannya `deploy/.env` gitignored |
 | `Caddyfile` | Reverse proxy HTTPS di depan `web` |
 | `smoke.sh` | Uji halaman dan endpoint yang dipakai frontend |
+| `cloudflare-tunnel.md` | Demo daring lewat Cloudflare Tunnel dari mesin pemegang token MAGMA ([ADR-0009](../docs/adr/0009-demo-daring-cloudflare-tunnel.md)) |
 
 `docker-compose.yml` di akar repo tetap hanya untuk DB dev lokal. Nama proyek, volume, dan
 jaringannya berbeda, jadi keduanya bisa jalan bersamaan.
