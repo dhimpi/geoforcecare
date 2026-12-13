@@ -470,9 +470,12 @@ fn bound_sector_bearings(clause: &str) -> Option<(f64, f64)> {
         return None;
     };
 
+    // A word that merely starts with a direction head still names a direction: "baratlaut"
+    // (written without a space) or the 16-point "barat-baratlaut". Counting it keeps a
+    // half-recognised phrase from becoming a sector.
     let direction_words = clause
         .split(|c: char| !c.is_alphabetic())
-        .filter(|word| DIRECTION_HEADS.contains(word))
+        .filter(|word| DIRECTION_HEADS.iter().any(|head| word.starts_with(head)))
         .count();
     if direction_words != run.len() {
         return None;
@@ -702,6 +705,35 @@ mod tests {
         assert!(
             matches!(opposite, ZoneGeometry::ManualVerificationRequired { .. }),
             "{opposite:?}"
+        );
+    }
+
+    #[test]
+    fn hyphenated_sixteen_point_direction_requires_manual_verification() {
+        // Pattern from the Soputan VAR of 10 Dec 2026: "barat-baratlaut" is one 16-point
+        // direction (west-northwest). Reading only its leading "barat" gave a west sector,
+        // 22.5 degrees off.
+        let wnw = parse(
+            "Tidak beraktivitas dalam radius 1.5 km dari puncak dan dalam wilayah sektoral arah barat-baratlaut sejauh 2.5 km.",
+        );
+        assert!(
+            matches!(wnw, ZoneGeometry::ManualVerificationRequired { .. }),
+            "{wnw:?}"
+        );
+    }
+
+    #[test]
+    fn spaced_compound_direction_keeps_its_sector() {
+        let northwest = parse(
+            "Tidak beraktivitas dalam radius 1.5 km dari puncak dan dalam wilayah sektoral arah barat laut sejauh 2.5 km.",
+        );
+        assert!(
+            matches!(
+                northwest,
+                ZoneGeometry::Sectoral { start_bearing_deg, end_bearing_deg, .. }
+                    if (start_bearing_deg - 292.5).abs() < 1e-9 && (end_bearing_deg - 337.5).abs() < 1e-9
+            ),
+            "{northwest:?}"
         );
     }
 }
