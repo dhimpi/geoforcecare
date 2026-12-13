@@ -201,8 +201,9 @@ pengembangan), lalu langsung menyempurnakannya. Basis: `dhimpi/trust-ledger-web`
 | `scenarios/marapi-2023/` | Titik pusat zona sintetis dari MAGMA (`/api/v2/volcano/list`, cache 10 Des); README: kunci yang dipakai dan hasil uji fungsional, termasuk `--inject-relay-far` yang belum benar | [ISI] |
 | `apps/web/resources/js/pages/Simulasi/Index.tsx` | Teks "Cara jalan" dikoreksi: `gfc-sim` belum mengirim ke endpoint ingest | [ISI] |
 | `README.md`, `docs/COMPLIANCE.md` | Tabel Fitur diselaraskan dengan bagian Status; status ML; baris C6 dan E3 | [ISI] |
+| `crates/gfc-exposure/src/zone.rs`, ADR-0004 §3.3 | Kata yang hanya diawali kata dasar arah ("baratlaut", "barat-baratlaut") ikut dihitung sebagai kata arah, sehingga arah sektor yang terbaca sebagian menjadi "perlu verifikasi manual" (bug sektor Soputan); 2 test baru; diuji ulang ke 69 teks VAR 10 Des dari cache lokal: hanya Soputan yang berubah | [ISI] |
 
-Permintaan ke MAGMA: tidak ada (koordinat Marapi dari cache lokal 10 Des). Permintaan keluar lain:
+Permintaan ke MAGMA: tidak ada (koordinat Marapi dan teks rekomendasi dari cache lokal 10 Des). Permintaan keluar lain:
 GitHub (artefak CI), crates.io, Google Maven, Maven Central (metadata lisensi), dan api.osv.dev
 (pra-cek advisory; hanya nama dan versi paket).
 

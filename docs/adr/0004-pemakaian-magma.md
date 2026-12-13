@@ -3,6 +3,7 @@
 - Status: **Diterima** (butir di bagian "Butir terbuka" menunggu keputusan tim)
 - Tanggal: 2026-12-10
 - Diperbarui: 2026-12-12 — label "Tanggal berlaku" di §3.1
+- Diperbarui: 2026-12-13 — arah sektor yang tidak terbaca utuh di §3.3
 - Melanjutkan [ADR-0003](0003-api-magma.md) (keputusan 2 dan 7). Dasar: isi respons nyata dari eksplorasi
   10 Des 2026 (tersimpan lokal di `data/cache/`, tidak di-commit) dan kebutuhan di `DESIGN.md` §6–§14.
 
@@ -95,7 +96,10 @@ diukur.
    1. Polygon CAP VEN.
    2. Teks "radius X km dari puncak/kawah" pada rekomendasi, berpusat di koordinat `volcano/list`.
    3. Selain itu (mis. jarak sektoral di sepanjang sungai pada Merapi): zona tidak dibuat; tampil teks
-      asli + "perlu verifikasi manual" (DESIGN.md §12).
+      asli + "perlu verifikasi manual" (DESIGN.md §12). Arah sektor hanya diambil dari delapan arah mata
+      angin yang terbaca utuh; arah 16 titik atau kata arah tanpa spasi (mis. "barat-baratlaut" pada
+      Soputan, VAR 10 Des 2026) juga masuk butir ini dan tidak dibulatkan ke arah terdekat (diputuskan
+      13 Des 2026).
 4. Bila `rekomendasi` VEN dan `instruction` CAP untuk kejadian yang sama berbeda, peringatan tidak disegel
    otomatis; tandai "perlu verifikasi".
 5. `volcano_advisory` tidak pernah tampil sebagai level KRB dan tidak dipakai sebagai zona.
