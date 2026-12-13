@@ -96,6 +96,10 @@ pub struct SimulationReport {
     pub zone_radius_km: f64,
     /// People (trips) whose latest accepted position lies inside the synthetic zone.
     pub simulasi_headcount: usize,
+    /// Hiker number (1-based) hit by each attack, `None` when the attack is off.
+    pub forged_hiker: Option<usize>,
+    pub replay_hiker: Option<usize>,
+    pub relay_far_hiker: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -297,16 +301,51 @@ pub struct SyntheticBundle {
     pub trail: SimTrail,
 }
 
-/// Hiker targeted by each attack at step 0. They differ so that every attack reaches the check
-/// that should catch it: a replay of a forged beacon would only ever fail its MAC.
-const FORGED_HIKER: usize = 0;
-const REPLAY_HIKER: usize = 1;
-const RELAY_FAR_HIKER: usize = 2;
+/// Hiker index (0-based) hit by each enabled attack at step 0.
+///
+/// Enabled attacks take hikers 0, 1, 2 in the order forged, replay, relay-far, so every attack
+/// lands on its own hiker and reaches the check meant to catch it: a replay or a far relay of a
+/// forged beacon would only ever fail its MAC, and a replay of a far-relayed beacon would never
+/// be counted as a replay because the original is rejected first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AttackTargets {
+    pub forged: Option<usize>,
+    pub replay: Option<usize>,
+    pub relay_far: Option<usize>,
+}
+
+impl AttackTargets {
+    /// Assigns one distinct hiker per enabled attack, or explains why there are too few.
+    pub fn for_config(cfg: &SimulationConfig) -> Result<Self, String> {
+        let mut next = 0usize;
+        let mut take = |enabled: bool| {
+            enabled.then(|| {
+                let hiker = next;
+                next += 1;
+                hiker
+            })
+        };
+        let targets = Self {
+            forged: take(cfg.inject_forged),
+            replay: take(cfg.inject_replay),
+            relay_far: take(cfg.inject_relay_far),
+        };
+        if next > cfg.hikers {
+            return Err(format!(
+                "{next} serangan diaktifkan tetapi hanya ada {} pendaki; tiap serangan butuh \
+                 pendaki sendiri agar ditolak dengan alasannya sendiri (pakai --hikers {next} atau lebih)",
+                cfg.hikers
+            ));
+        }
+        Ok(targets)
+    }
+}
 
 /// Membangkitkan bundel rekaman 27-byte sintetis beserta indeks trip yang sesuai.
 #[must_use]
 pub fn build_synthetic_bundle(
     cfg: &SimulationConfig,
+    targets: AttackTargets,
     master_key: &[u8; 32],
     relay_device_id: &[u8; 16],
 ) -> SyntheticBundle {
@@ -314,9 +353,6 @@ pub fn build_synthetic_bundle(
     let mut raw_records = Vec::new();
     let mut expected_ids = Vec::new();
     let mut trail = SimTrail::default();
-    let forged_hiker = FORGED_HIKER % cfg.hikers.max(1);
-    let replay_hiker = REPLAY_HIKER % cfg.hikers.max(1);
-    let relay_far_hiker = RELAY_FAR_HIKER % cfg.hikers.max(1);
 
     let start_epoch = epoch_of(cfg.start_unix);
     let end_epoch = epoch_of(
@@ -364,7 +400,7 @@ pub fn build_synthetic_bundle(
                 .with_moving(true);
 
             let mut beacon = encode(keys, epoch, &fields);
-            if cfg.inject_forged && h_idx == forged_hiker && step == 0 {
+            if targets.forged == Some(h_idx) && step == 0 {
                 // Rusak bit MAC terakhir untuk mensimulasikan beacon palsu/terkorupsi.
                 beacon[12] ^= 0xFF;
             }
@@ -382,14 +418,13 @@ pub fn build_synthetic_bundle(
                     lon_e7: base_lon_e7,
                 },
             );
-            let (rx_lat_e7, rx_lon_e7) =
-                if cfg.inject_relay_far && h_idx == relay_far_hiker && step == 0 {
-                    // A relay reporting this real beacon from ~22 km away: beyond BLE range of the
-                    // claimed trail point, so the ledger rejects it as Implausible.
-                    (base_lat_e7.saturating_add(2_000_000), base_lon_e7)
-                } else {
-                    (base_lat_e7, base_lon_e7)
-                };
+            let (rx_lat_e7, rx_lon_e7) = if targets.relay_far == Some(h_idx) && step == 0 {
+                // A relay reporting this real beacon from ~22 km away: beyond BLE range of the
+                // claimed trail point, so the ledger rejects it as Implausible.
+                (base_lat_e7.saturating_add(2_000_000), base_lon_e7)
+            } else {
+                (base_lat_e7, base_lon_e7)
+            };
 
             let rx_time = u32::try_from(t_unix.saturating_add(2)).unwrap_or(u32::MAX);
             let rec = ObservationRecord {
@@ -403,7 +438,7 @@ pub fn build_synthetic_bundle(
             expected_ids.push(observation_id(&beacon, relay_device_id, rx_time));
             raw_records.extend_from_slice(&rec.to_bytes());
 
-            if cfg.inject_replay && h_idx == replay_hiker && step == 0 {
+            if targets.replay == Some(h_idx) && step == 0 {
                 // Putar ulang beacon identik pada slot epoch/menit yang sama dengan rx_time berbeda.
                 let replay_rx_time = rx_time.saturating_add(3);
                 let replay_rec = ObservationRecord {
@@ -430,6 +465,7 @@ pub fn build_synthetic_bundle(
 
 /// Menjalankan simulasi penuh ke `PresenceLedger` dan menghitung `headcount` mode `SIMULASI`.
 pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String> {
+    let targets = AttackTargets::for_config(cfg)?;
     let root = Ed25519Signer::from_seed([0x11; 32]).map_err(|e| e.to_string())?;
     let region = Ed25519Signer::from_seed([0x22; 32]).map_err(|e| e.to_string())?;
     let region_cert = RegionKeyCert::issue(
@@ -462,7 +498,7 @@ pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String
         trip_index,
         expected_ids,
         trail,
-    } = build_synthetic_bundle(cfg, &master_key, &relay_id);
+    } = build_synthetic_bundle(cfg, targets, &master_key, &relay_id);
     let generated_records = raw_records.len() / OBSERVATION_RECORD_LEN;
 
     let batch_seq = 1u64;
@@ -567,6 +603,9 @@ pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String
         hikers: cfg.hikers,
         zone_radius_km: radius_km,
         simulasi_headcount: hc.total_inside,
+        forged_hiker: targets.forged.map(|h| h + 1),
+        replay_hiker: targets.replay.map(|h| h + 1),
+        relay_far_hiker: targets.relay_far.map(|h| h + 1),
     })
 }
 
@@ -600,17 +639,29 @@ fn main() -> ExitCode {
             } else {
                 println!(
                     "mode={} scenario={} hikers={} records={} accepted={} rejected={} \
-                     headcount={} zone_km={} merkle_root={}",
+                     (bad_mac={} replay={} implausible={}) headcount={} zone_km={} merkle_root={}",
                     report.mode,
                     report.scenario_name,
                     report.hikers,
                     report.generated_records,
                     report.accepted_count,
                     report.rejected_count,
+                    report.bad_mac_rejects,
+                    report.replay_rejects,
+                    report.implausible_rejects,
                     report.simulasi_headcount,
                     report.zone_radius_km,
                     report.receipt_merkle_root_hex
                 );
+                for (name, hiker) in [
+                    ("forged", report.forged_hiker),
+                    ("replay", report.replay_hiker),
+                    ("relay_far", report.relay_far_hiker),
+                ] {
+                    if let Some(hiker) = hiker {
+                        println!("attack={name} hiker=#{hiker}");
+                    }
+                }
             }
             ExitCode::SUCCESS
         }
@@ -639,7 +690,7 @@ mod tests {
         assert_eq!(clean.rejected_count, 0);
 
         let attacked = run_simulation(&SimulationConfig {
-            hikers: 2,
+            hikers: 3,
             steps: 3,
             inject_forged: true,
             inject_replay: true,
@@ -647,10 +698,59 @@ mod tests {
             ..SimulationConfig::default()
         })
         .unwrap();
-        // Hikers 0 and 1 overlap with 2 when there are only two: forged (0), replay (1),
-        // relay-far (2 % 2 = 0, the forged beacon, so only its MAC fails).
-        assert_eq!(attacked.bad_mac_rejects, 1);
-        assert_eq!(attacked.replay_rejects, 1);
+        assert_eq!(
+            (
+                attacked.bad_mac_rejects,
+                attacked.replay_rejects,
+                attacked.implausible_rejects
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            (
+                attacked.forged_hiker,
+                attacked.replay_hiker,
+                attacked.relay_far_hiker
+            ),
+            (Some(1), Some(2), Some(3))
+        );
+    }
+
+    #[test]
+    fn too_few_hikers_for_the_attacks_is_an_error() {
+        // Two attacks on one hiker: the replayed copy of a far-relayed beacon would never be
+        // counted as a replay, so the run is refused instead of reporting misleading counts.
+        let one = SimulationConfig {
+            hikers: 1,
+            inject_replay: true,
+            inject_relay_far: true,
+            ..SimulationConfig::default()
+        };
+        assert!(run_simulation(&one).is_err());
+
+        let two = SimulationConfig {
+            hikers: 2,
+            inject_forged: true,
+            inject_replay: true,
+            inject_relay_far: true,
+            ..SimulationConfig::default()
+        };
+        assert!(run_simulation(&two).is_err());
+    }
+
+    #[test]
+    fn a_single_attack_works_with_one_hiker() {
+        let report = run_simulation(&SimulationConfig {
+            hikers: 1,
+            steps: 4,
+            inject_relay_far: true,
+            ..SimulationConfig::default()
+        })
+        .unwrap();
+        assert_eq!(report.implausible_rejects, 1);
+        assert_eq!(report.relay_far_hiker, Some(1));
+        assert_eq!(report.accepted_count, 3);
+        assert_eq!(report.simulasi_headcount, 1);
     }
 
     #[test]
