@@ -24,7 +24,7 @@ bagi juri. Detail teknis yang panjang ada di dokumen lain yang ditautkan di seti
 |---|---|
 | Nama dan deskripsi aplikasi | §1 |
 | Permasalahan yang ingin diselesaikan | §2 |
-| Fitur utama dan cara kerja aplikasi | §4 |
+| Fitur utama dan cara kerja aplikasi | §4 dan §6.1 (alur per antarmuka) |
 | Pemanfaatan API MAGMA | §5 |
 | Teknologi yang digunakan | §6 |
 | Petunjuk instalasi atau penggunaan | §7 (termasuk §7.1 demo 5 menit) |
@@ -133,6 +133,83 @@ Komponen inti di `crates/` (tanpa dependensi framework web): `gfc-protocol`, `gf
 `gfc-ledger`, `gfc-exposure`, `gfc-magma`, `gfc-rpc`, `gfc-ffi`, `gfc-sim`.
 UI: Inertia + React (dashboard), Kotlin + Jetpack Compose (Android), MapLibre + PMTiles self-host.
 Data science: Python 3.12 + Chronos-2. Daftar versi & lisensi: [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+### 6.1 Alur sistem per antarmuka
+
+**Rantai data utama (semua antarmuka memakai ledger yang sama):**
+
+```
+Pendaki ──beacon 13 B──► Pendaki/relay lain ──bundel──► /api/v1/gfc/bundles ──► ledger (PostgreSQL)
+   ▲                                                                              │
+   └──────── /sync: SignedAlert + revokasi + zona ────── server ◄── proyeksi presence_current
+                                                              │
+                                      dashboard BPBD / Basecamp / publik (baca ledger + MAGMA)
+```
+
+#### A. Dashboard BPBD (komando & respons)
+
+| Langkah | Yang dilakukan | Data yang bergerak |
+|---|---|---|
+| 1 | Buka `/live` | server membaca `MagmaHub` (cache, atribusi, tanda basi) → halaman |
+| 2 | Buka `/posko` | `presence_current` + alert aktif → headcount + daftar prioritas SAR |
+| 3 | Buka Panel Operator → isi token | aksi tulis: registrasi trip, terbit alert, revokasi (`Bearer`) |
+| 4 | Buka `/audit` | rantai hash, daftar pencabutan, penghitung penolakan |
+| 5 | Buka `/evaluasi`, `/simulasi` | metrik terukur / skenario sintetis |
+
+Navigasi unit BPBD: **Live, Posko, Audit, Evaluasi, Simulasi**. Tidak ada akses tulis tanpa token;
+halaman hanya membaca proyeksi server, tidak pernah menyentuh basis data langsung.
+
+#### B. Dashboard Basecamp Pendakian
+
+| Langkah | Yang dilakukan | Data yang bergerak |
+|---|---|---|
+| 1 | Pindah unit ke **Basecamp** (nav: Live, Posko, Booking, Simulasi) | pilihan unit hanya mengubah tampilan, bukan hak akses |
+| 2 | Panel Operator → **Perangkat & QR → Aplikasi Pendaki** | `POST /trips/register` (Bearer) → `trip_id`, `booking_token`, `device_key` + QR |
+| 3 | Tunjukkan QR ke pendaki; pendaki mengetik token booking & kunci perangkat | `POST /devices/activate` (token booking) → sertifikat perangkat |
+| 4 | Pantau `/posko` dan `/live` selama pendakian | proyeksi ledger + status MAGMA |
+| 5 | `/booking`: isi waypoint rute sebelum naik | `POST /booking/check` → rute vs zona resmi |
+
+#### C. Dashboard publik (tanpa login)
+
+| Langkah | Yang dilakukan | Data yang bergerak |
+|---|---|---|
+| 1 | `/` | kartu unduh APK v0.3.1 + penyangkalan PVMBG |
+| 2 | `/live` | status MAGMA apa adanya (sumber, waktu terbit, waktu diambil, tanda basi) |
+| 3 | `/booking` | cek keterpaparan rute (rate limit per IP); butuh data gunung dari MAGMA |
+| 4 | — | **tidak ada aksi tulis** dan tidak ada kredensial di sisi klien |
+
+#### D. Aplikasi mobile Masyarakat KRB
+
+| Langkah | Yang dilakukan | Data yang bergerak |
+|---|---|---|
+| 1 | Aktivasi: petugas mengisi token operator | `POST /devices/activate` (`kind=krb_resident`) → sertifikat; kunci ECDSA di Keystore |
+| 2 | Beranda → **Sinkronkan** | `GET /sync`: `SignedAlert`, daftar pencabutan, zona, versi graf |
+| 3 | Peringatan (tanpa konfirmasi baca, sesuai peran) | teks level/rekomendasi verbatim + pita SIMULASI |
+| 4 | **Nyalakan relay** | memancarkan fragmen EWS 12 byte agar pendaki di sekitar dapat merakit 77 byte |
+| 5 | Antrean unggahan | menyimpan rekaman 27 byte yang diterima lewat GATT; unggah saat ada internet |
+| 6 | Bila dicabut | banner “Perangkat ini dicabut”; relay dan pemancar dimatikan |
+
+Catatan jujur: sisi penerima GATT sudah ada, tetapi **klien GATT belum diimplementasikan**, sehingga
+pertukaran bundel 27 byte antar-ponsel belum berjalan; yang berfungsi adalah penerimaan peringatan
+dan siaran fragmen EWS.
+
+#### E. Aplikasi mobile Pendaki
+
+| Langkah | Yang dilakukan | Data yang bergerak |
+|---|---|---|
+| 1 | Aktivasi: pindai QR atau isi manual (`trip_id`, booking token, kunci perangkat) | `POST /devices/activate` → sertifikat → verifikasi rantai |
+| 2 | Beranda → **Nyalakan** | beacon 13 byte tiap siklus; tiga angka (beacon terkirim, ponsel terdeteksi, menunggu unggah) |
+| 3 | Mendengar beacon pendaki lain | bundel 13 byte disimpan lokal (TTL 48 jam) |
+| 4 | **Kirim SOS** | bit SOS ikut di setiap beacon sampai dibatalkan |
+| 5 | **Sinkronkan** | `GET /sync` → alert + revokasi + zona; kunci tanda terima |
+| 6 | **Unggah** | `POST /bundles` bertanda tangan → tanda terima Merkle → bundel dihapus |
+| 7 | Peringatan → “Saya sudah membaca…” | status konfirmasi dikirim lewat beacon berikutnya (`alert_ack`) |
+| 8 | Bila dicabut | pemancar berhenti; data tersimpan tetap ada |
+
+**Titik serah data:** operator → QR → ponsel; ponsel → BLE → ponsel lain; ponsel → HTTPS → ledger;
+ledger → proyeksi → dashboard; server → `/sync` → ponsel. Setiap titik punya kegagalan yang
+ditangani: tanpa internet bundel disimpan, tanpa data MAGMA halaman menyatakan “belum tersedia”,
+dan perangkat tercabut berhenti memancar.
 
 ## 7. Petunjuk instalasi
 
