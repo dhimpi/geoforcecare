@@ -5,7 +5,9 @@
 # - Keluaran SELALU mode "SIMULASI" dan tampil dengan watermark SIMULASI.
 # - Angka di bawah adalah PARAMETER ASUMSI eksperimen, bukan data atau hasil pengukuran.
 #
-# Status: kerangka (9 Des). Parser + simulator dijadwalkan Hari 3.
+# Dibaca gfc-sim (`just sim scenario=marapi-2023`) sejak 13 Des: [scenario] name,
+# [hikers] count, [mountain] crater_lat/crater_lon, [zone] kind/radius_km. Kunci lain
+# (waktu peringatan, respons, baterai, serangan) BELUM dipakai simulator; serangan lewat flag CLI.
 
 [scenario]
 name = "marapi-2023"
@@ -15,11 +17,12 @@ seed = 20231203
 [mountain]
 id = "marapi"
 graph_version = 1
-# Titik kawah WAJIB diisi dari sumber resmi (data gunung MAGMA/PVMBG) beserta sumbernya.
-# Sengaja dikosongkan agar tidak ada koordinat karangan:
-# crater_lat = <isi dari sumber resmi>
-# crater_lon = <isi dari sumber resmi>
-# crater_source = "<sumber>"
+# Titik pusat zona sintetis = koordinat gunung api dari MAGMA Indonesia, PVMBG
+# (GET /api/v2/volcano/list, ga_code MAR, field ga_lat_gapi/ga_lon_gapi; diambil 2026-12-10).
+# Dipakai hanya untuk zona SINTETIS di bawah, bukan zona resmi.
+crater_lat = -0.381
+crater_lon = 100.473
+crater_source = "MAGMA Indonesia, PVMBG: /api/v2/volcano/list (ga_lat_gapi, ga_lon_gapi), diambil 2026-12-10"
 
 [hikers]
 count = 75                    # CLAUDE.md §10.3
