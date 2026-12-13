@@ -50,6 +50,13 @@ fn configure_with(start_magma_poller: bool) -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // Behind a reverse proxy (deploy/compose.yml with Caddy), trust only
+            // the proxy addresses listed in GFC_TRUSTED_PROXIES, so per-IP rate
+            // limits see the client and not the proxy. Unset means trust none.
+            let proxies = trusted_proxies(std::env::var("GFC_TRUSTED_PROXIES").ok().as_deref());
+            if !proxies.is_empty() {
+                middleware.trust_proxies(proxies);
+            }
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
@@ -72,6 +79,17 @@ fn configure_with(start_magma_poller: bool) -> ApplicationBuilder {
         })
 }
 
+/// Comma-separated IPs or CIDR networks; blanks are ignored. `*` is refused
+/// here on purpose: the deployment names its proxy explicitly.
+fn trusted_proxies(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && *entry != "*")
+        .map(str::to_owned)
+        .collect()
+}
+
 pub fn create() -> Application {
     configure().create()
 }
@@ -80,7 +98,7 @@ pub fn create() -> Application {
 mod tests {
     use std::ffi::OsString;
 
-    use super::serves_http;
+    use super::{serves_http, trusted_proxies};
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
@@ -96,5 +114,16 @@ mod tests {
         assert!(!serves_http(args(&["gfc:operator:create"])));
         assert!(!serves_http(args(&["--help"])));
         assert!(!serves_http(args(&["--version"])));
+    }
+
+    #[test]
+    fn trusted_proxies_are_explicit_and_never_a_wildcard() {
+        assert!(trusted_proxies(None).is_empty());
+        assert!(trusted_proxies(Some("  ")).is_empty());
+        assert!(trusted_proxies(Some("*")).is_empty());
+        assert_eq!(
+            trusted_proxies(Some(" 172.31.250.10 , ,10.0.0.0/8,*")),
+            vec!["172.31.250.10".to_owned(), "10.0.0.0/8".to_owned()]
+        );
     }
 }

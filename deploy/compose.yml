@@ -1,0 +1,146 @@
+# Stack server GFC: PostgreSQL/PostGIS + layanan ML + server web (+ Caddy opsional).
+#
+#   cp deploy/.env.example deploy/.env && chmod 600 deploy/.env   # isi nilainya
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+#   docker compose -f deploy/compose.yml --env-file deploy/.env --profile https up -d   # + Caddy
+#
+# Terpisah dari docker-compose.yml di akar repo (DB dev lokal): nama proyek, volume,
+# dan jaringan berbeda, jadi keduanya bisa hidup berdampingan.
+# Semua image open source: postgis/postgis, caddy, dan dua image yang dibangun di sini.
+
+name: gfc-server
+
+x-web-env: &web-env
+  APP_KEY: ${APP_KEY:?isi APP_KEY di deploy/.env}
+  APP_URL: ${APP_URL:-http://localhost:8000}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://gfc:${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di deploy/.env}@db:5432/geoforcecare?sslmode=disable
+  GFC_ADMIN_TOKEN: ${GFC_ADMIN_TOKEN:?isi GFC_ADMIN_TOKEN di deploy/.env}
+  GFC_ROOT_SEED: ${GFC_ROOT_SEED:?isi GFC_ROOT_SEED di deploy/.env}
+  GFC_REGION_SEED: ${GFC_REGION_SEED:?isi GFC_REGION_SEED di deploy/.env}
+  GFC_RECEIPT_SEED: ${GFC_RECEIPT_SEED:?isi GFC_RECEIPT_SEED di deploy/.env}
+  GFC_REGION_ID: ${GFC_REGION_ID:-tn-semeru}
+  GFC_OPERATING_MODE: ${GFC_OPERATING_MODE:-SIMULASI}
+  # Hanya SATU mesin di tim boleh LIVE (login MAGMA maks 1x/jam, ADR-0004).
+  GFC_MAGMA_LIVE: ${GFC_MAGMA_LIVE:-false}
+  GFC_MAGMA_FIXTURES: ${GFC_MAGMA_FIXTURES:-false}
+  MAGMA_BASE_URL: ${MAGMA_BASE_URL:-}
+  MAGMA_APP_ID: ${MAGMA_APP_ID:-}
+  MAGMA_SECRET_KEY: ${MAGMA_SECRET_KEY:-}
+  MAGMA_CACHE_TTL_SECS: ${MAGMA_CACHE_TTL_SECS:-60}
+  MAGMA_STALE_AFTER_SECS: ${MAGMA_STALE_AFTER_SECS:-900}
+  GFC_ML_ENABLED: ${GFC_ML_ENABLED:-true}
+  GFC_ML_TIMEOUT_MS: ${GFC_ML_TIMEOUT_MS:-5000}
+  # IP Caddy di jaringan edge (lihat services.caddy). Kosongkan bila tanpa proxy.
+  GFC_TRUSTED_PROXIES: ${GFC_TRUSTED_PROXIES:-172.31.250.10}
+  SESSION_DRIVER: database
+  CACHE_STORE: database
+  QUEUE_CONNECTION: database
+
+services:
+  db:
+    image: postgis/postgis:18-3.7
+    environment:
+      POSTGRES_USER: gfc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di deploy/.env}
+      POSTGRES_DB: geoforcecare
+    volumes:
+      - db-data:/var/lib/postgresql
+    networks: [internal]
+    # Tidak ada port yang dibuka ke host.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gfc -d geoforcecare"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  ml:
+    build:
+      context: ..
+      dockerfile: deploy/docker/ml.Dockerfile
+    image: gfc-ml:local
+    environment:
+      GFC_ML_SOCKET: /run/gfc/gfc-ml.sock
+      GFC_ML_REQUIRE_MODELS: ${GFC_ML_REQUIRE_MODELS:-false}
+    volumes:
+      - ml-socket:/run/gfc
+      - ml-models:/var/lib/gfc-ml/hf
+    # Hanya butuh internet untuk mengunduh bobot model sekali; tidak melayani jaringan.
+    networks: [egress]
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/docker/web.Dockerfile
+    image: gfc-web:local
+    command: ["migrate", "--force"]
+    environment: *web-env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+    restart: "no"
+
+  web:
+    image: gfc-web:local
+    environment: *web-env
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      ml:
+        condition: service_started
+    volumes:
+      - ml-socket:/run/gfc
+      - web-state:/var/lib/gfc
+    ports:
+      # Hanya localhost; akses publik lewat Caddy (profil https) atau tunnel SSH.
+      - "127.0.0.1:${GFC_WEB_PORT:-8000}:8000"
+    networks: [internal, edge, egress]
+    restart: unless-stopped
+
+  caddy:
+    profiles: [https]
+    image: caddy:2
+    environment:
+      # Wajib diisi untuk profil https; bawaan localhost (sertifikat lokal Caddy).
+      GFC_DOMAIN: ${GFC_DOMAIN:-localhost}
+      GFC_APP_ADDR: web:8000
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 172.31.250.10
+    restart: unless-stopped
+
+networks:
+  # DB dan web saja; tanpa akses keluar.
+  internal:
+    internal: true
+  # Caddy -> web. Alamat dinamis hanya dari .128/25, jadi .10 selalu milik Caddy.
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+          ip_range: 172.31.250.128/25
+  # Akses keluar: web ke MAGMA (bila LIVE), ML ke Hugging Face (unduh bobot).
+  egress: {}
+
+volumes:
+  db-data:
+  ml-socket:
+  ml-models:
+  web-state:
+  caddy-data:
+  caddy-config:
