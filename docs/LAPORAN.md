@@ -5,11 +5,27 @@ bagi juri. Detail teknis yang panjang ada di dokumen lain yang ditautkan di seti
 
 - **Nama aplikasi:** GeoForceCare (GFC)
 - **Tim:** GeoForceCare — susunan anggota sesuai formulir pendaftaran
+  | Nama | NIM | Perguruan tinggi | Peran |
+  |---|---|---|---|
+  | (isi) | (isi) | (isi) | Ketua tim |
+  | (isi) | (isi) | (isi) | Anggota |
 - **Repository:** <https://github.com/dhimpi/geoforcecare>
 - **Branch penyerahan:** `master`
 - **Video demo:** belum tersedia (lihat §12)
 - **Mode yang didemokan:** SIMULASI (`GFC_MAGMA_LIVE=false`); integrasi LIVE tersedia di kode
 - **Status kepatuhan:** [`docs/COMPLIANCE.md`](COMPLIANCE.md)
+
+### Peta dokumen ini terhadap PK §6.3
+
+| Butir PK §6.3 | Bagian |
+|---|---|
+| Nama dan deskripsi aplikasi | §1 |
+| Permasalahan yang ingin diselesaikan | §2 |
+| Fitur utama dan cara kerja aplikasi | §4 |
+| Pemanfaatan API MAGMA | §5 |
+| Teknologi yang digunakan | §6 |
+| Petunjuk instalasi atau penggunaan | §7 (termasuk §7.1 demo 5 menit) |
+| Tautan repository kode sumber | header dokumen dan `README.md` |
 
 ---
 
@@ -85,6 +101,20 @@ Satelit/LoRa/tag hanya bearer opsional di roadmap, bukan fitur jadi.
   [`docs/adr/0003-api-magma.md`](adr/0003-api-magma.md), [`docs/adr/0004-pemakaian-magma.md`](adr/0004-pemakaian-magma.md).
 - **Tidak ada pengujian keamanan terhadap MAGMA/PVMBG.** Fuzzing hanya untuk decoder milik sendiri.
 
+Daftar putih berisi **43 endpoint GET** dari dokumentasi resmi (dikunci oleh test
+`documentation_lists_43_get_endpoints`), mencakup grup:
+
+| Kebutuhan GFC | Grup endpoint yang dipakai |
+|---|---|
+| Status & tingkat aktivitas | Status dan Informasi; Tingkat Aktivitas Gunung Api; Tingkat Aktivitas Gunung Api dan Tanggal Berlaku; Gunung Api / VAR; Gunung Api / VEN |
+| Kejadian & laporan | Daftar/Cari Kejadian Letusan; Daftar/Cari Laporan; Laporan Aktivitas per Gunung Api; Rekomendasi Teknis |
+| Peringatan dini | VONA (daftar, terkini, by volcano, by notice number); Common Alerting Protocol (CAP) |
+| Bahaya lain (konteks) | Gempa Bumi; Gerakan Tanah; Geohazard Dashboard; Geohazard Location Awareness |
+| Peta | Geospatial API (WMS layer, workspaces & layers) |
+
+Endpoint di luar daftar itu ditolak **sebelum** request dikirim, sehingga GFC tidak pernah
+“menebak” URL.
+
 ## 6. Arsitektur dan teknologi
 
 ```
@@ -121,6 +151,31 @@ Web hanya terbuka di `127.0.0.1:${GFC_WEB_PORT}`; untuk demo daring gunakan prof
 **Android:** `just android-lib` lalu `cd android && ./gradlew :app:assembleHikerDebug :app:assembleKrbDebug`
 (butuh JDK 17, SDK 34, NDK 27, `cargo-ndk`, target Rust Android). APK rilis v0.3.1 tersedia di
 GitHub Releases.
+
+### 7.1 Menjalankan demo (5 menit)
+
+```bash
+# 1. server
+cp deploy/.env.example deploy/.env        # isi APP_KEY, POSTGRES_PASSWORD, GFC_ADMIN_TOKEN, tiga seed
+docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/compose.yml --env-file deploy/.env ps        # db/ml/web healthy
+bash deploy/smoke.sh http://localhost:8000                            # harapan: lulus 17, gagal 0
+
+# 2. dashboard
+# buka http://localhost:8000  → Panel Operator → isi GFC_ADMIN_TOKEN
+#   → Perangkat & QR → Daftarkan perjalanan (catat trip_id, booking_token, device_key)
+#   → Peringatan EWS → Terbitkan peringatan (SIMULASI)
+
+# 3. aplikasi Android (per ponsel)
+adb install -r geoforcecare-hiker-0.3.1-debug.apk
+adb reverse tcp:8000 tcp:8000              # alamat server di aplikasi: http://localhost:8000
+# buka aplikasi → Isi manual / Pindai QR → Aktifkan
+# Beranda → Nyalakan (pemancar) → Sinkronkan → Peringatan → "Saya sudah membaca..."
+# Pengaturan → Antrean unggahan → Unggah (butuh Sinkronkan lebih dulu)
+```
+
+Untuk uji BLE, gunakan **dua ponsel** dengan dua trip berbeda: keduanya “Nyalakan”, dekatkan,
+lalu lihat angka “Ponsel terdeteksi” naik dan “Menunggu unggah” bertambah sebelum diunggah.
 
 ## 8. Akses demo
 
