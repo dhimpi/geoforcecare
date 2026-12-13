@@ -15,6 +15,9 @@ bagi juri. Detail teknis yang panjang ada di dokumen lain yang ditautkan di seti
 - **Repository:** <https://github.com/dhimpi/geoforcecare>
 - **Branch penyerahan:** `master`
 - **Video demo:** belum tersedia (lihat §12)
+- **Versi dokumen:** 1.0 — 13 Desember 2026
+- **Demo daring:** tautan menyusul setelah tunnel/domain aktif ([ADR-0009](adr/0009-demo-daring-cloudflare-tunnel.md));
+  saat ini dijalankan lokal di `http://localhost:8000`
 - **Mode yang didemokan:** SIMULASI (`GFC_MAGMA_LIVE=false`); integrasi LIVE tersedia di kode
 - **Status kepatuhan:** [`docs/COMPLIANCE.md`](COMPLIANCE.md)
 
@@ -297,10 +300,35 @@ mode duty-cycle, dan relay BLE antar banyak ponsel.
 
 ## 11. Komponen dan lisensi
 
-Daftar lengkap (Rust, npm, Python, Android, model, data, image Docker, alat bantu) beserta versi,
-sumber, dan lisensi ada di [`THIRD_PARTY.md`](THIRD_PARTY.md). Hasil audit dependensi:
-[`docs/audits/`](audits/). Semua komponen runtime open source; peta memakai MapLibre + PMTiles
-self-host, font dibundel (`@fontsource`, SIL OFL).
+Ringkasan komponen utama (nama, versi, sumber, lisensi). Daftar **lengkap** termasuk dependensi
+transitif, data, model, dan alat bantu ada di [`THIRD_PARTY.md`](THIRD_PARTY.md); hasil pemindaian
+dependensi di [`docs/audits/`](audits/).
+
+| Komponen | Versi | Sumber | Lisensi | Peran |
+|---|---|---|---|---|
+| laravel-rust | 0.3.0 | crates.io | MIT | kerangka web (Axum/Tokio, Inertia) |
+| react / react-dom | 19.3.0 | npm | MIT | UI dashboard |
+| maplibre-gl | 6.22.0 | npm | BSD-3-Clause | peta (tiles PMTiles self-host) |
+| @fontsource/{inter, space-grotesk, jetbrains-mono} | 5.3.x | npm | SIL OFL 1.1 | font dibundel, tanpa CDN |
+| aes / cmac / hkdf / sha2 | 0.9.4 / 0.8.0 / 0.13.0 / 0.11.3 | crates.io | MIT OR Apache-2.0 | kriptografi protokol beacon |
+| subtle | 2.6.1 | crates.io | BSD-3-Clause | perbandingan MAC constant-time |
+| zeroize | 1.9.2 | crates.io | Apache-2.0 OR MIT | pembersihan material kunci |
+| aws-lc-rs | 1.19.0 | crates.io | ISC AND (Apache-2.0 OR ISC) | Ed25519 & ECDSA P-256 |
+| reqwest | 0.13.5 | crates.io | MIT OR Apache-2.0 | HTTPS ke API MAGMA (backend) |
+| Kotlin + AndroidX (Core, Activity, Lifecycle, Room, WorkManager) | 2.0.21 / 1.13.1–2.9.1 | Google Maven | Apache-2.0 | aplikasi Android (Pendaki & KRB) |
+| chronos-forecasting | 3.0.0 | PyPI | Apache-2.0 | prakiraan baterai (Chronos-2) |
+| torch (CPU) | 2.15.0+cpu | indeks PyTorch | Apache-2.0 + BSD/ISC/MIT (lihat daftar) | runtime ML |
+| scikit-learn / networkx | 1.9.1 / 3.7 | PyPI | BSD-3-Clause | analitik & graf kontak |
+| lifelines / ruptures | 0.30.3 / 1.1.10 | PyPI | MIT / BSD | survival analysis & changepoint |
+| Chronos-2 + fine-tune `rafiqalhaa/chronos2-battery-mesh` | 119,5 juta parameter | Hugging Face | Apache-2.0 | model prakiraan baterai |
+| `postgis/postgis` | 18-3.7 | Docker Hub | PostgreSQL License + GPL-2.0-or-later (layanan terpisah) | basis data |
+| `caddy` | 2 | Docker Hub | Apache-2.0 | reverse proxy HTTPS (opsional) |
+| `python` (runtime ML) | 3.12-slim-bookworm | Docker Hub | PSF-2.0 + paket Debian | runtime layanan ML |
+
+Semua komponen runtime bersifat open source dengan lisensi yang dapat diidentifikasi; tidak ada
+layanan peta/notifikasi proprietary di jalur aplikasi (peta memakai MapLibre + PMTiles self-host,
+notifikasi memakai sistem operasi). Alat bantu pengembangan (editor, kompiler, asisten AI) tidak
+termasuk komponen runtime.
 
 ## 12. Video demo
 
