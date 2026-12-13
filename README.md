@@ -133,6 +133,25 @@ Tidak ada akun per peran. Operator memakai `GFC_ADMIN_TOKEN` pada header `Author
 pendaki memakai `booking_token` yang diterbitkan saat trip diregistrasi. Demo lokal memakai
 mode `SIMULASI` (`GFC_MAGMA_LIVE=false`).
 
+### Cara mendapatkan token operator (`GFC_ADMIN_TOKEN`)
+
+Token operator adalah **secret deployment yang ditetapkan saat deploy**, bukan akun yang
+diterbitkan aplikasi dan bukan token MAGMA. Tidak ada login atau endpoint untuk memintanya;
+server membandingkannya dengan header `Authorization: Bearer <token>`.
+
+- **Di demo daring** (<https://app.geoforcecare.site>): Live, Booking, dan Audit terbuka tanpa
+  token. Token untuk aksi operator diserahkan tim melalui kanal penyerahan/presentasi, lalu
+  diketik di **Panel Operator → Bearer token → Simpan** (hanya disimpan di `sessionStorage`).
+- **Di server yang kamu jalankan sendiri:** nilainya ada di environment —
+  `grep '^GFC_ADMIN_TOKEN=' deploy/.env` (Docker) atau `grep '^GFC_ADMIN_TOKEN=' apps/web/.env`
+  (lokal). Untuk mengganti: `openssl rand -hex 24`, ubah nilai itu, lalu restart layanan.
+- **Menjalankan demo lokal dari repo:** tidak perlu token dari tim — isi sendiri
+  `GFC_ADMIN_TOKEN` (mis. `openssl rand -hex 24`) di `apps/web/.env`/`deploy/.env`, lalu pakai
+  nilai yang sama di Panel Operator.
+- Di luar `APP_ENV=testing` token kosong membuat server menolak start; nilai uji
+  `test-admin-token`/`ci-test-admin-token` juga ditolak. Detail lengkap ada di
+  [`docs/LAPORAN.md`](docs/LAPORAN.md) §8.1.
+
 ## Video demo
 
 Durasi **4:01**, 1920×1080, narasi Bahasa Indonesia. Berkas di folder [`demo-video/`](demo-video/):

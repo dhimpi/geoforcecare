@@ -15,7 +15,7 @@ bagi juri. Detail teknis yang panjang ada di dokumen lain yang ditautkan di seti
 - **Repository:** <https://github.com/dhimpi/geoforcecare>
 - **Branch penyerahan:** `master`
 - **Video demo:** `demo-video/geoforcecare-demo-dubbing.mp4` (4:01, narasi Indonesia; lihat §12)
-- **Versi dokumen:** 1.0 — 13 Desember 2026
+- **Versi dokumen:** 1.1 — 14 Desember 2026
 - **Demo daring:** <https://app.geoforcecare.site> (konsol operator) dan
   <https://geoforcecare.site> (situs publik); jalur lokal: `http://localhost:8000`
 - **Mode yang didemokan:** SIMULASI (`GFC_MAGMA_LIVE=false`); integrasi LIVE tersedia di kode
@@ -245,7 +245,7 @@ docker compose -f deploy/compose.yml --env-file deploy/.env ps        # db/ml/we
 bash deploy/smoke.sh http://localhost:8000                            # harapan: lulus 17, gagal 0
 
 # 2. dashboard
-# buka http://localhost:8000  → Panel Operator → isi GFC_ADMIN_TOKEN
+# buka http://localhost:8000  → Panel Operator → isi GFC_ADMIN_TOKEN (lihat §8.1)
 #   → Perangkat & QR → Daftarkan perjalanan (catat trip_id, booking_token, device_key)
 #   → Peringatan EWS → Terbitkan peringatan (SIMULASI)
 
@@ -268,6 +268,51 @@ Demo daring: konsol operator <https://app.geoforcecare.site> dan situs publik
 Tidak ada akun per peran. Operator memakai `GFC_ADMIN_TOKEN` (header `Authorization: Bearer`),
 pendaki memakai `booking_token` yang diterbitkan saat trip diregistrasi, warga KRB diaktivasi
 operator dengan token yang sama. Demo memakai `GFC_OPERATING_MODE=SIMULASI`.
+
+### 8.1 Cara mendapatkan token operator (`GFC_ADMIN_TOKEN`)
+
+`GFC_ADMIN_TOKEN` adalah **secret deployment yang ditetapkan tim saat deploy**. Token ini bukan
+akun dan bukan token MAGMA: aplikasi tidak menerbitkannya lewat login, dan tidak ada endpoint
+"minta token". Server hanya membandingkan nilai yang tersimpan di environment dengan header
+`Authorization: Bearer <token>` pada setiap aksi tulis operator.
+
+**Untuk juri pada demo daring:**
+
+1. Buka <https://app.geoforcecare.site>. Halaman publik — Live, Booking, dan Audit — dapat dibaca
+   tanpa token.
+2. Token demo untuk aksi operator diserahkan oleh tim melalui kanal penyerahan/presentasi lomba.
+   Token sengaja tidak ditempel di repo, video, README, atau QR (aturan §2.3 dan ADR-0009).
+3. Di halaman tersebut, buka **Panel Operator** → kolom **Bearer token** → tempel token → **Simpan**.
+   Token hanya disimpan di `sessionStorage` tab itu, hilang saat tab ditutup, dan tidak pernah
+   masuk ke QR.
+4. Setelah tersimpan, aksi bertanda Bearer aktif: daftar trip, registrasi perjalanan,
+   penerbitan peringatan, dan revokasi. Tanpa token, aksi tersebut ditolak (401/403).
+
+**Untuk operator yang menjalankan server sendiri**, nilai token dibaca dari environment:
+
+```bash
+# stack Docker (deploy/.env)
+grep '^GFC_ADMIN_TOKEN=' deploy/.env
+
+# server lokal dirintis dari apps/web
+grep '^GFC_ADMIN_TOKEN=' apps/web/.env
+```
+
+Untuk membuat atau mengganti token: `openssl rand -hex 24`, ganti nilainya di berkas `.env`
+yang sama, lalu restart layanan (`docker compose -f deploy/compose.yml --env-file deploy/.env up -d`
+atau server lokalnya). Jangan menjalankan ulang `cp deploy/.env.example deploy/.env` pada
+deployment yang sudah berjalan karena akan menimpa nilai lama.
+
+**Juri yang menjalankan demo dari repo secara lokal tidak perlu meminta token dari tim.** Saat
+menyalin `deploy/.env.example` menjadi `deploy/.env` (atau `apps/web/.env.example` menjadi
+`apps/web/.env`), isi `GFC_ADMIN_TOKEN` dengan nilai acak buatan sendiri — misalnya hasil
+`openssl rand -hex 24` — lalu pakai nilai yang sama di Panel Operator. Setiap deployment lokal
+punya tokennya sendiri; tidak ada token pusat yang harus dibagikan.
+
+**Bila token kosong atau salah:** di luar `APP_ENV=testing`, server menolak start bila
+`GFC_ADMIN_TOKEN` kosong; nilai uji bawaan repo (`test-admin-token`, `ci-test-admin-token`)
+juga ditolak. Saat runtime, token kosong menghasilkan HTTP 503, header tanpa skema `Bearer`
+menghasilkan HTTP 401, dan token salah menghasilkan HTTP 403.
 
 ## 9. Hasil pengujian terukur
 
