@@ -12,6 +12,10 @@ warning*): memetakan siapa berada di zona bahaya gunung api, bahkan saat sinyal 
 Peserta **MAGMA API Hack 2026** (PVMBG / Badan Geologi). Status repo: **integrasi (13 Des 2026)** -
 lihat [Status](#status).
 
+- **Repository:** <https://github.com/dhimpi/geoforcecare>
+- **Laporan proyek (PK §6.3):** [`docs/LAPORAN.md`](docs/LAPORAN.md)
+- **Kepatuhan terhadap peraturan lomba:** [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md)
+
 ## Masalah
 
 Korban di gunung api jatuh bukan karena peringatan tidak ada, tetapi karena peringatan resmi tidak
