@@ -164,6 +164,32 @@ pub async fn persist_bundle(
     Ok(inserted)
 }
 
+/// One `presence_current` row as the Posko SAR list needs it.
+#[derive(Debug, Clone, FromRow)]
+pub struct ResponderRow {
+    pub trip_id: Vec<u8>,
+    pub last_seen: i64,
+    pub battery_level: Option<i16>,
+    pub flags: Option<i16>,
+}
+
+/// Latest presence of every trip in one mode, oldest sighting first, for the
+/// Posko non-responder list. A mode never reads the other mode's rows
+/// (CLAUDE.md §10.2). `current_snapshots` (headcount) is left unchanged.
+pub async fn current_responders(mode: OperationalMode) -> laravel::Result<Vec<ResponderRow>> {
+    let mode_label = mode_str(mode);
+    db::query!(
+        r#"
+        SELECT trip_id, last_seen, battery_level, flags
+        FROM presence_current
+        WHERE mode = {mode_label}
+        ORDER BY last_seen ASC
+        "#
+    )
+    .select_as::<ResponderRow>()
+    .await
+}
+
 #[derive(Debug, FromRow)]
 struct PresenceRow {
     trip_id: Vec<u8>,
