@@ -1,0 +1,12 @@
+Downloading cpython-3.12.16-linux-x86_64-gnu (download) (29.6MiB)
+ Downloaded cpython-3.12.16-linux-x86_64-gnu (download)
+Using CPython 3.12.16
+Creating virtual environment at: .venv
+   Building gfc-ml @ file:///home/runner/work/geoforcecare/geoforcecare/ml
+      Built gfc-ml @ file:///home/runner/work/geoforcecare/geoforcecare/ml
+Installed 100 packages in 335ms
+No known vulnerabilities found
+Name   Skip Reason
+------ -------------------------------------------------------------------------
+gfc-ml Dependency not found on PyPI and could not be audited: gfc-ml (0.1.0)
+torch  Dependency not found on PyPI and could not be audited: torch (2.15.0+cpu)

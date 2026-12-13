@@ -7,11 +7,12 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use gfc_exposure::zone::{OfficialZone, ZoneGeometry};
 use gfc_exposure::{LatLon, OperationalMode};
 use gfc_ledger::ingest::{
     BundleUpload, NoopTrailLocator, PresenceLedger, TripIndex, compute_bundle_digest,
@@ -25,8 +26,22 @@ use gfc_trust::cert::{Ed25519Signer, P256TestSigner, RegionKeyCert};
 use gfc_trust::revocation::RevocationList;
 use serde::{Deserialize, Serialize};
 
+/// Upper bound on synthetic hikers per run (device and trip IDs carry the index in one byte).
+pub const MAX_HIKERS: usize = 200;
+/// Upper bound on time steps per run.
+pub const MAX_STEPS: usize = 30;
+
+/// Marapi (MAR) reference point from MAGMA Indonesia, PVMBG: `GET /api/v2/volcano/list`,
+/// fields `ga_lat_gapi`/`ga_lon_gapi`, fetched 2026-12-10. Centre of the synthetic zone when a
+/// scenario does not set `[mountain] crater_lat`/`crater_lon`.
+pub const MARAPI_CRATER_MAGMA: (f64, f64) = (-0.381, 100.473);
+
+/// Synthetic zone radius when a scenario does not set `[zone] radius_km` (CLAUDE.md §10.3).
+pub const DEFAULT_ZONE_RADIUS_KM: f64 = 3.0;
+
 /// Konfigurasi simulasi yang dieksekusi (`mode` selalu `SIMULASI`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SimulationConfig {
     pub mode: String,
     pub scenario_name: String,
@@ -35,6 +50,11 @@ pub struct SimulationConfig {
     pub step_secs: u64,
     pub steps: usize,
     pub hikers: usize,
+    /// Centre of the synthetic zone (decimal degrees, WGS84).
+    pub crater_lat: f64,
+    pub crater_lon: f64,
+    /// Radius of the SYNTHETIC zone around the crater, in km; never an official zone.
+    pub zone_radius_km: f64,
     pub inject_forged: bool,
     pub inject_replay: bool,
     pub inject_relay_far: bool,
@@ -50,6 +70,9 @@ impl Default for SimulationConfig {
             step_secs: 60,
             steps: 4,
             hikers: 3,
+            crater_lat: MARAPI_CRATER_MAGMA.0,
+            crater_lon: MARAPI_CRATER_MAGMA.1,
+            zone_radius_km: DEFAULT_ZONE_RADIUS_KM,
             inject_forged: false,
             inject_replay: false,
             inject_relay_far: false,
@@ -67,15 +90,20 @@ pub struct SimulationReport {
     pub rejected_count: usize,
     pub bad_mac_rejects: u64,
     pub replay_rejects: u64,
+    pub implausible_rejects: u64,
     pub receipt_merkle_root_hex: String,
+    pub hikers: usize,
+    pub zone_radius_km: f64,
+    /// People (trips) whose latest accepted position lies inside the synthetic zone.
     pub simulasi_headcount: usize,
 }
 
 #[derive(Debug, Clone)]
 struct CliArgs {
     scenario_path: Option<PathBuf>,
-    hikers: usize,
-    steps: usize,
+    /// `--hikers`/`--steps` override the scenario only when given.
+    hikers: Option<usize>,
+    steps: Option<usize>,
     inject_forged: bool,
     inject_replay: bool,
     inject_relay_far: bool,
@@ -85,8 +113,8 @@ struct CliArgs {
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliArgs, String> {
     let mut cli = CliArgs {
         scenario_path: None,
-        hikers: 3,
-        steps: 4,
+        hikers: None,
+        steps: None,
         inject_forged: false,
         inject_replay: false,
         inject_relay_far: false,
@@ -106,19 +134,21 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliArgs, String
                 let val = iter
                     .next()
                     .ok_or_else(|| "--hikers memerlukan angka bulat".to_owned())?;
-                cli.hikers = val
-                    .parse::<usize>()
-                    .map_err(|_| format!("nilai --hikers tidak valid: {val}"))?
-                    .clamp(1, 64);
+                cli.hikers = Some(
+                    val.parse::<usize>()
+                        .map_err(|_| format!("nilai --hikers tidak valid: {val}"))?
+                        .clamp(1, MAX_HIKERS),
+                );
             }
             "--steps" => {
                 let val = iter
                     .next()
                     .ok_or_else(|| "--steps memerlukan angka bulat".to_owned())?;
-                cli.steps = val
-                    .parse::<usize>()
-                    .map_err(|_| format!("nilai --steps tidak valid: {val}"))?
-                    .clamp(1, 30);
+                cli.steps = Some(
+                    val.parse::<usize>()
+                        .map_err(|_| format!("nilai --steps tidak valid: {val}"))?
+                        .clamp(1, MAX_STEPS),
+                );
             }
             "--inject-forged" => cli.inject_forged = true,
             "--inject-replay" => cli.inject_replay = true,
@@ -134,61 +164,105 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliArgs, String
 
 fn load_scenario_config(cli: &CliArgs) -> Result<SimulationConfig, String> {
     let mut cfg = SimulationConfig::default();
-    if let Some(path) = &cli.scenario_path
-        && path.exists()
-    {
+    if let Some(path) = &cli.scenario_path {
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("gagal membaca skenario {}: {e}", path.display()))?;
-        for line in raw.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = trimmed.split_once('=') {
-                let key = k.trim();
-                let val = v.trim().trim_matches('"');
-                match key {
-                    "name" | "scenario_name" => cfg.scenario_name = val.to_owned(),
-                    "volcano_code" => cfg.volcano_code = val.to_owned(),
-                    "start_unix" => {
-                        if let Ok(n) = val.parse::<u64>() {
-                            cfg.start_unix = n;
-                        }
-                    }
-                    "step_secs" => {
-                        if let Ok(n) = val.parse::<u64>()
-                            && n > 0
-                        {
-                            cfg.step_secs = n;
-                        }
-                    }
-                    "steps" => {
-                        if let Ok(n) = val.parse::<usize>()
-                            && n > 0
-                        {
-                            cfg.steps = n.clamp(1, 30);
-                        }
-                    }
-                    "hikers" => {
-                        if let Ok(n) = val.parse::<usize>()
-                            && n > 0
-                        {
-                            cfg.hikers = n.clamp(1, 64);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        apply_scenario(&raw, &mut cfg)?;
     }
 
     cfg.mode = "SIMULASI".to_owned();
-    cfg.hikers = cli.hikers;
-    cfg.steps = cli.steps;
+    if let Some(hikers) = cli.hikers {
+        cfg.hikers = hikers;
+    }
+    if let Some(steps) = cli.steps {
+        cfg.steps = steps;
+    }
     cfg.inject_forged = cli.inject_forged;
     cfg.inject_replay = cli.inject_replay;
     cfg.inject_relay_far = cli.inject_relay_far;
     Ok(cfg)
+}
+
+/// Applies the keys the simulator uses from a `scenario.toml` (flat `key = value` lines under
+/// `[section]` headers). Unknown keys are ignored; a known key with an invalid value is an
+/// error rather than a silent default, so a typo cannot change the scenario unnoticed.
+fn apply_scenario(raw: &str, cfg: &mut SimulationConfig) -> Result<(), String> {
+    let mut section = String::new();
+    let mut crater_lat = None;
+    let mut crater_lon = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            section = name.trim().to_owned();
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = scalar_value(v);
+        match (section.as_str(), key) {
+            (_, "name" | "scenario_name") => cfg.scenario_name = val.to_owned(),
+            (_, "volcano_code") => cfg.volcano_code = val.to_owned(),
+            (_, "start_unix") => cfg.start_unix = parse_value(key, val)?,
+            (_, "step_secs") => cfg.step_secs = parse_value::<u64>(key, val)?.max(1),
+            (_, "steps") => cfg.steps = parse_value::<usize>(key, val)?.clamp(1, MAX_STEPS),
+            (_, "hikers") | ("hikers", "count") => {
+                cfg.hikers = parse_value::<usize>(key, val)?.clamp(1, MAX_HIKERS);
+            }
+            ("mountain", "crater_lat") => crater_lat = Some(parse_value::<f64>(key, val)?),
+            ("mountain", "crater_lon") => crater_lon = Some(parse_value::<f64>(key, val)?),
+            ("zone", "kind") if val != "radius" => {
+                return Err(format!(
+                    "zona sintetis hanya mendukung kind = \"radius\", bukan \"{val}\""
+                ));
+            }
+            ("zone", "radius_km") => {
+                cfg.zone_radius_km = checked_radius_km(parse_value(key, val)?)?;
+            }
+            _ => {}
+        }
+    }
+    match (crater_lat, crater_lon) {
+        (Some(lat), Some(lon)) => {
+            LatLon::new(lat, lon).map_err(|e| format!("titik kawah skenario tidak valid: {e}"))?;
+            cfg.crater_lat = lat;
+            cfg.crater_lon = lon;
+        }
+        (None, None) => {}
+        _ => return Err("crater_lat dan crater_lon harus diisi bersama".to_owned()),
+    }
+    Ok(())
+}
+
+/// The value of a `key = value` line: a quoted string up to its closing quote, otherwise the
+/// text before an inline `#` comment.
+fn scalar_value(raw: &str) -> &str {
+    let raw = raw.trim();
+    match raw.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next().unwrap_or(quoted),
+        None => raw.split('#').next().unwrap_or(raw).trim(),
+    }
+}
+
+fn parse_value<T: std::str::FromStr>(key: &str, val: &str) -> Result<T, String> {
+    val.parse::<T>()
+        .map_err(|_| format!("nilai {key} di skenario tidak valid: {val}"))
+}
+
+/// A synthetic zone radius must be positive and finite; the 100 km cap catches unit mistakes
+/// (metres typed as km).
+fn checked_radius_km(radius_km: f64) -> Result<f64, String> {
+    if radius_km.is_finite() && radius_km > 0.0 && radius_km <= 100.0 {
+        Ok(radius_km)
+    } else {
+        Err(format!(
+            "radius_km zona sintetis harus > 0 dan <= 100, bukan {radius_km}"
+        ))
+    }
 }
 
 /// Membangkitkan bundel rekaman 27-byte sintetis beserta indeks trip yang sesuai.
@@ -361,20 +435,41 @@ pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String
         .verify_for_ids(&root.public_key(), &digest, &result.accepted_ids)
         .map_err(|e| e.to_string())?;
 
-    let crater = LatLon::new(-0.3808, 100.4736).map_err(|e| e.to_string())?;
-    let sim_zone = gfc_exposure::zone::OfficialZone::from_magma_recommendation(
-        "sim-zone-marapi",
-        &cfg.volcano_code,
-        OperationalMode::Simulasi,
-        "gfc-sim (SIMULASI)",
-        now_unix,
-        crater,
-        "Zona simulasi radius 15 km dari pusat aktivitas (SIMULASI).",
-    );
+    let crater = LatLon::new(cfg.crater_lat, cfg.crater_lon).map_err(|e| e.to_string())?;
+    let radius_km = checked_radius_km(cfg.zone_radius_km)?;
+    // A synthetic circle taken straight from the scenario: no MAGMA text is parsed or shown.
+    let sim_zone = OfficialZone {
+        zone_id: "sim-zone-marapi".to_owned(),
+        volcano_code: cfg.volcano_code.clone(),
+        mode: OperationalMode::Simulasi,
+        source: "gfc-sim (SIMULASI)".to_owned(),
+        magma_published_at: now_unix,
+        recommendation_text: format!(
+            "ZONA SINTETIS radius {radius_km} km dari titik kawah (SIMULASI, bukan zona resmi)."
+        ),
+        geometry: ZoneGeometry::Circle {
+            center: crater,
+            radius_meters: radius_km * 1000.0,
+        },
+    };
 
-    let snapshots: Vec<gfc_exposure::headcount::PresenceSnapshot> = ledger
-        .observations()
-        .iter()
+    // One snapshot per person: the latest accepted observation of each trip, as
+    // `presence_current` does on the server. Feeding every observation would count a hiker
+    // once per beacon.
+    let mut latest: BTreeMap<[u8; 16], &gfc_ledger::ingest::AcceptedObservation> = BTreeMap::new();
+    for obs in ledger.observations() {
+        latest
+            .entry(obs.trip_id)
+            .and_modify(|cur| {
+                if (obs.beacon_unix_secs, obs.rx_time) > (cur.beacon_unix_secs, cur.rx_time) {
+                    *cur = obs;
+                }
+            })
+            .or_insert(obs);
+    }
+
+    let snapshots: Vec<gfc_exposure::headcount::PresenceSnapshot> = latest
+        .values()
         .map(|obs| gfc_exposure::headcount::PresenceSnapshot {
             trip_id: obs.trip_id,
             mode: OperationalMode::Simulasi,
@@ -404,7 +499,10 @@ pub fn run_simulation(cfg: &SimulationConfig) -> Result<SimulationReport, String
         rejected_count: result.rejected.len(),
         bad_mac_rejects: ledger.reject_count(RejectReason::BadMac),
         replay_rejects: ledger.reject_count(RejectReason::Replay),
+        implausible_rejects: ledger.reject_count(RejectReason::Implausible),
         receipt_merkle_root_hex: root_hex,
+        hikers: cfg.hikers,
+        zone_radius_km: radius_km,
         simulasi_headcount: hc.total_inside,
     })
 }
@@ -438,12 +536,16 @@ fn main() -> ExitCode {
                 }
             } else {
                 println!(
-                    "mode={} scenario={} records={} accepted={} rejected={} merkle_root={}",
+                    "mode={} scenario={} hikers={} records={} accepted={} rejected={} \
+                     headcount={} zone_km={} merkle_root={}",
                     report.mode,
                     report.scenario_name,
+                    report.hikers,
                     report.generated_records,
                     report.accepted_count,
                     report.rejected_count,
+                    report.simulasi_headcount,
+                    report.zone_radius_km,
                     report.receipt_merkle_root_hex
                 );
             }
@@ -483,5 +585,82 @@ mod tests {
         })
         .unwrap();
         assert_eq!(attacked.bad_mac_rejects, 2);
+    }
+
+    #[test]
+    fn repo_marapi_scenario_is_applied() {
+        let mut cfg = SimulationConfig::default();
+        apply_scenario(
+            include_str!("../../../scenarios/marapi-2023/scenario.toml"),
+            &mut cfg,
+        )
+        .unwrap();
+        assert_eq!(cfg.scenario_name, "marapi-2023");
+        assert_eq!(cfg.hikers, 75);
+        assert_eq!((cfg.crater_lat, cfg.crater_lon), MARAPI_CRATER_MAGMA);
+        assert!((cfg.zone_radius_km - 3.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cli_overrides_scenario_only_when_given() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scenarios/marapi-2023/scenario.toml"
+        );
+        let from_file = parse_args(["--scenario", path].map(str::to_owned)).unwrap();
+        assert_eq!(load_scenario_config(&from_file).unwrap().hikers, 75);
+
+        let args = ["--scenario", path, "--hikers", "5", "--steps", "2"].map(str::to_owned);
+        let overridden = load_scenario_config(&parse_args(args).unwrap()).unwrap();
+        assert_eq!((overridden.hikers, overridden.steps), (5, 2));
+        assert_eq!(
+            (overridden.crater_lat, overridden.crater_lon),
+            MARAPI_CRATER_MAGMA
+        );
+    }
+
+    #[test]
+    fn missing_scenario_file_is_an_error() {
+        let cli = parse_args(["--scenario", "tidak/ada/scenario.toml"].map(str::to_owned)).unwrap();
+        assert!(load_scenario_config(&cli).is_err());
+    }
+
+    #[test]
+    fn inline_comments_and_invalid_values() {
+        let mut cfg = SimulationConfig::default();
+        apply_scenario(
+            "[hikers]\ncount = 9   # komentar\n[zone]\nradius_km = 2.5 # km\n",
+            &mut cfg,
+        )
+        .unwrap();
+        assert_eq!(cfg.hikers, 9);
+        assert!((cfg.zone_radius_km - 2.5).abs() < f64::EPSILON);
+
+        for bad in [
+            "[mountain]\ncrater_lat = -0.381\n",
+            "[mountain]\ncrater_lat = 91\ncrater_lon = 100\n",
+            "[zone]\nradius_km = 0\n",
+            "[zone]\nkind = \"sektoral\"\n",
+            "[hikers]\ncount = banyak\n",
+        ] {
+            assert!(
+                apply_scenario(bad, &mut SimulationConfig::default()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn headcount_counts_people_not_observations() {
+        let report = run_simulation(&SimulationConfig {
+            hikers: 75,
+            steps: 4,
+            ..SimulationConfig::default()
+        })
+        .unwrap();
+        assert_eq!(report.generated_records, 300);
+        assert_eq!(report.accepted_count, 300);
+        assert_eq!(report.hikers, 75);
+        assert_eq!(report.simulasi_headcount, 75);
     }
 }

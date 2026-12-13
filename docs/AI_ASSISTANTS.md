@@ -187,6 +187,25 @@ dan `/live/status`, lalu mencatat keputusan label tanggal level di ADR-0004.
 Permintaan ke MAGMA: tidak ada. Temuan parser zona diuji dengan menjalankan `gfc-exposure` dari commit PR
 (`c8b57fe`) terhadap teks VAR MAGMA 10 Des dari cache lokal (`data/cache/`, tidak di-commit).
 
+### 2026-12-13 — kelengkapan berkas pengumpulan dan skenario `marapi-2023`
+
+Instruksi tim: memeriksa semua pembaruan, mencari yang masih kurang untuk pengumpulan (hari terakhir
+pengembangan), lalu langsung menyempurnakannya. Basis: `dhimpi/trust-ledger-web` @`5727b47` (PR #3).
+
+| Bagian | Apa yang dibuat/diubah asisten | Ditinjau oleh |
+|---|---|---|
+| `docs/audits/` | Keluaran `cargo audit`, `cargo deny`, `pip-audit`, `npm audit` disalin dari artefak CI run 49019814435 (kode warna ANSI dibuang, teks lain apa adanya); ringkasan dan pra-cek OSV di `README.md` | [ISI] |
+| `justfile` (`audit`) | `apps/web/Cargo.lock` diaudit terpisah; keluaran tanpa kode warna ANSI | [ISI] |
+| `docs/THIRD_PARTY.md` | Tabel `apps/web` (Rust), npm lengkap, Android (Gradle), dan sumber tiap bagian; lisensi dicek dari crates.io, `package-lock.json`, dan POM resmi | [ISI] |
+| `crates/gfc-sim` | Membaca `[hikers] count`, `[mountain] crater_lat/crater_lon`, `[zone] kind/radius_km`; flag CLI menimpa skenario hanya bila diberikan; berkas skenario yang tidak ada menjadi galat; headcount per orang (observasi terakhir tiap trip), bukan per observasi; zona sintetis dibangun langsung dari skenario; `implausible_rejects` di laporan; 5 test baru | [ISI] |
+| `scenarios/marapi-2023/` | Titik pusat zona sintetis dari MAGMA (`/api/v2/volcano/list`, cache 10 Des); README: kunci yang dipakai dan hasil uji fungsional, termasuk `--inject-relay-far` yang belum benar | [ISI] |
+| `apps/web/resources/js/pages/Simulasi/Index.tsx` | Teks "Cara jalan" dikoreksi: `gfc-sim` belum mengirim ke endpoint ingest | [ISI] |
+| `README.md`, `docs/COMPLIANCE.md` | Tabel Fitur diselaraskan dengan bagian Status; status ML; baris C6 dan E3 | [ISI] |
+
+Permintaan ke MAGMA: tidak ada (koordinat Marapi dari cache lokal 10 Des). Permintaan keluar lain:
+GitHub (artefak CI), crates.io, Google Maven, Maven Central (metadata lisensi), dan api.osv.dev
+(pra-cek advisory; hanya nama dan versi paket).
+
 ## Aturan tim untuk penggunaan berikutnya
 
 1. Catat setiap sesi baru di "Log penggunaan" (tanggal, bagian, ringkasan).

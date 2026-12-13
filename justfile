@@ -90,11 +90,17 @@ audit:
     day="$(date -u +%Y-%m-%d)"
     out="docs/audits"
     status=0
-    cargo audit > "$out/$day-cargo-audit.txt" 2>&1 || status=1
-    cargo deny check licenses advisories > "$out/$day-cargo-deny.txt" 2>&1 || status=1
-    (cd ml && uv run pip-audit) > "$out/$day-pip-audit.txt" 2>&1 || status=1
+    # Buang kode warna ANSI agar berkas audit berupa teks bersih (tanpa escape sequence terminal).
+    plain() { sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
+    cargo audit 2>&1 | plain > "$out/$day-cargo-audit.txt" || status=1
+    # apps/web punya Cargo.lock sendiri (di luar workspace), jadi diaudit terpisah.
+    if [ -f apps/web/Cargo.lock ]; then
+        (cd apps/web && cargo audit) 2>&1 | plain > "$out/$day-cargo-audit-web.txt" || status=1
+    fi
+    cargo deny check licenses advisories 2>&1 | plain > "$out/$day-cargo-deny.txt" || status=1
+    (cd ml && uv run pip-audit) 2>&1 | plain > "$out/$day-pip-audit.txt" || status=1
     if [ -f apps/web/package.json ]; then
-        (cd apps/web && npm audit) > "$out/$day-npm-audit.txt" 2>&1 || status=1
+        (cd apps/web && npm audit) 2>&1 | plain > "$out/$day-npm-audit.txt" || status=1
     fi
     echo "Hasil audit ditulis ke $out/$day-*.txt (status $status)"
     exit "$status"

@@ -4,11 +4,30 @@ Replay sintetis yang terinspirasi kasus erupsi Marapi 3 Desember 2023 (CLAUDE.md
 75 pendaki **sintetis**, zona **sintetis** radius 3 km dari titik kawah, peringatan pada waktu T.
 Tidak memakai data pribadi korban nyata. Semua keluaran bermode `SIMULASI`.
 
-Jalankan (setelah `gfc-sim` selesai, Hari 3):
+Jalankan:
 
 ```bash
 just sim scenario=marapi-2023
 ```
+
+`gfc-sim` membaca `[scenario] name`, `[hikers] count`, `[mountain] crater_lat/crater_lon`, dan
+`[zone] kind/radius_km` dari `scenario.toml`; `--hikers`/`--steps` di CLI menimpa skenario hanya bila
+diberikan. Titik pusat zona sintetis adalah koordinat Marapi dari MAGMA Indonesia, PVMBG
+(`/api/v2/volcano/list`, diambil 10 Des 2026). Waktu peringatan, respons, dan pola baterai di
+`scenario.toml` **belum** dipakai simulator. Bundel diverifikasi di ledger dalam memori dan ringkasannya
+dicetak di terminal; simulator belum mengirim ke endpoint ingest web.
+
+## Hasil uji fungsional (13 Des 2026)
+
+Keluaran deterministik (kunci dan waktu mulai tetap), dijaga test `cargo test -p gfc-sim`. Ini hasil
+uji fungsi, bukan metrik kinerja.
+
+| Perintah | Hasil |
+|---|---|
+| `just sim scenario=marapi-2023` | 75 pendaki × 4 langkah = 300 rekaman, 300 diterima, headcount zona sintetis 75 orang (orang, bukan observasi) |
+| `… --inject-forged` | 1 beacon dengan MAC rusak ditolak (`bad_mac`) |
+| `… --inject-replay` | 1 beacon yang diputar ulang di bundel yang sama ditolak (`replay`) |
+| `… --inject-relay-far` | **Belum benar:** observasi pertama pendaki #1 yang diteruskan dari ~22 km justru diterima, lalu 3 observasi aslinya ditolak `implausible` (kecepatan) dan headcount menjadi 74. Ledger belum punya titik jalur untuk cek jarak (`NoopTrailLocator`); batas sprint di ADR-0006 (temuan #5). Jangan didemokan sebagai penolakan. |
 
 ## Metrik yang dilaporkan
 
