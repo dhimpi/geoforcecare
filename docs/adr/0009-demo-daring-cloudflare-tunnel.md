@@ -52,6 +52,8 @@ Lewat quick tunnel ke build release `apps/web`:
   Pengaturannya mengikuti mekanisme `GFC_TRUSTED_PROXIES` dari PR #8: server demo dijalankan dengan
   `GFC_TRUSTED_PROXIES=127.0.0.1,::1`, sehingga `X-Forwarded-For` hanya dipercaya dari loopback.
   Variabel ini harus ada di environment proses, bukan di `.env`, karena framework baru mengekspor `.env`
-  setelah middleware dikonfigurasi. Sebelum PR #8 di-merge, semua pengunjung masih berbagi satu kuota.
+  setelah middleware dikonfigurasi. Diverifikasi 13 Des 2026 di server demo (build PR #8): setelah
+  pengunjung pertama mendapat 429 pada permintaan ke-31 ke `/api/v1/gfc/audit/log`, pengunjung kedua tetap
+  mendapat 200.
 - Seed baru berarti kunci akar baru. Ponsel yang pernah diaktivasi ke server lain harus diaktivasi ulang
   lewat QR dari konsol ini, karena APK mengambil kunci akar dari `/sync`.
