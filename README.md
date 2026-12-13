@@ -135,7 +135,21 @@ mode `SIMULASI` (`GFC_MAGMA_LIVE=false`).
 
 ## Video demo
 
-Belum tersedia. Skenario uji untuk juri (T1–T6) ada di CLAUDE.md §10.4.
+Durasi **4:01**, 1920×1080, narasi Bahasa Indonesia. Berkas di folder [`demo-video/`](demo-video/):
+
+| Berkas | Isi |
+|---|---|
+| `geoforcecare-demo-dubbing.mp4` | versi final bernarasi (28,7 MB) |
+| `geoforcecare-demo-tanpa-suara.mp4` | versi tanpa audio untuk penyuntingan (25,1 MB) |
+| `geoforcecare-demo-narasi-id.mp3` | audio narasi (5,5 MB) |
+| `naskah-narasi-dubbing.md` / `naskah-narasi.md` | naskah 16 segmen |
+
+Isi video: masalah Marapi 2023, status MAGMA apa adanya, cek rute saat booking, mode SIMULASI
+T1–T6, replay 75 pendaki (301 beacon; 3 serangan ditolak, 298 diterima), audit rantai hash, uji
+dua ponsel dalam mode pesawat (BLE → unggah saat online → tanda terima Merkle), prakiraan baterai
+Chronos-2, dan pernyataan batasan.
+
+Skenario uji untuk juri (T1–T6) ada di CLAUDE.md §10.4.
 
 ## Batasan yang diketahui
 

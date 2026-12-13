@@ -14,10 +14,10 @@ bagi juri. Detail teknis yang panjang ada di dokumen lain yang ditautkan di seti
   | AHMAD RAMADHANI | Frontend web, aplikasi Android |
 - **Repository:** <https://github.com/dhimpi/geoforcecare>
 - **Branch penyerahan:** `master`
-- **Video demo:** belum tersedia (lihat §12)
+- **Video demo:** `demo-video/geoforcecare-demo-dubbing.mp4` (4:01, narasi Indonesia; lihat §12)
 - **Versi dokumen:** 1.0 — 13 Desember 2026
-- **Demo daring:** tautan menyusul setelah tunnel/domain aktif ([ADR-0009](adr/0009-demo-daring-cloudflare-tunnel.md));
-  saat ini dijalankan lokal di `http://localhost:8000`
+- **Demo daring:** <https://app.geoforcecare.site> (konsol operator) dan
+  <https://geoforcecare.site> (situs publik); jalur lokal: `http://localhost:8000`
 - **Mode yang didemokan:** SIMULASI (`GFC_MAGMA_LIVE=false`); integrasi LIVE tersedia di kode
 - **Status kepatuhan:** [`docs/COMPLIANCE.md`](COMPLIANCE.md)
 
@@ -262,6 +262,9 @@ lalu lihat angka “Ponsel terdeteksi” naik dan “Menunggu unggah” bertamba
 
 ## 8. Akses demo
 
+Demo daring: konsol operator <https://app.geoforcecare.site> dan situs publik
+<https://geoforcecare.site> (HTTPS). Jalur lokal: `http://localhost:8000`.
+
 Tidak ada akun per peran. Operator memakai `GFC_ADMIN_TOKEN` (header `Authorization: Bearer`),
 pendaki memakai `booking_token` yang diterbitkan saat trip diregistrasi, warga KRB diaktivasi
 operator dengan token yang sama. Demo memakai `GFC_OPERATING_MODE=SIMULASI`.
@@ -332,9 +335,22 @@ termasuk komponen runtime.
 
 ## 12. Video demo
 
-Belum tersedia. Rencana segmen ada di naskah demo tim; yang akan ditampilkan: masalah Marapi,
-status MAGMA apa adanya, Posko + daftar SAR, dua ponsel saling mendengar, unggahan, audit rantai,
-dan revokasi — dengan batasan yang diakui.
+Video demo tersedia di repositori, durasi **4:01** (1920×1080), narasi Bahasa Indonesia:
+
+| Berkas | Isi |
+|---|---|
+| `demo-video/geoforcecare-demo-dubbing.mp4` | versi final bernarasi (28,7 MB) |
+| `demo-video/geoforcecare-demo-tanpa-suara.mp4` | versi tanpa audio untuk penyuntingan (25,1 MB) |
+| `demo-video/geoforcecare-demo-narasi-id.mp3` | audio narasi (5,5 MB) |
+| `demo-video/naskah-narasi-dubbing.md` | naskah 16 segmen |
+
+Yang ditampilkan: masalah Marapi 2023; status MAGMA apa adanya (69 gunung api, sumber dan waktunya);
+cek rute booking terhadap zona 3 km; headcount Posko — angka Live nol dinyatakan jujur; mode
+SIMULASI ber-watermark dengan enam uji T1–T6; replay 75 pendaki dengan 301 beacon — tiga serangan
+(beacon palsu, replay, relay jauh) ditolak dan 298 rekaman diterima, 75 orang terhitung di zona;
+audit rantai hash; uji dua ponsel dalam mode pesawat (BLE, unggah saat online tiba, tanda terima
+Merkle); prakiraan baterai Chronos-2 (82% → 75% mode Cadangan, 61% mode Burst); serta penutup yang
+menyatakan batasan dan bahwa status tetap milik MAGMA Indonesia, PVMBG.
 
 ## 13. Asisten AI dan HKI
 
