@@ -50,6 +50,7 @@ fun ActivationScreen(onActivated: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var error by remember { mutableStateOf<String?>(null) }
+    var activationError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<ActivationPayload?>(null) }
 
@@ -72,6 +73,7 @@ fun ActivationScreen(onActivated: () -> Unit) {
         bookingToken = payload.bookingToken ?: bookingToken
         deviceKey = payload.deviceKeyHex ?: deviceKey
         error = null
+        activationError = null
     }
 
     fun activate() {
@@ -88,10 +90,11 @@ fun ActivationScreen(onActivated: () -> Unit) {
         )
         busy = true
         error = null
+        activationError = null
         scope.launch {
             repository.activate(payload, bookingToken, deviceKey, operatorToken).fold(
                 onSuccess = { onActivated() },
-                onFailure = { error = it.message ?: "Aktivasi gagal" },
+                onFailure = { activationError = it.message ?: "Aktivasi gagal" },
             )
             busy = false
         }
@@ -110,6 +113,15 @@ fun ActivationScreen(onActivated: () -> Unit) {
             return@rememberLauncherForActivityResult
         }
         apply(payload)
+    }
+
+    val missing = when (variant) {
+        AppVariant.Hiker -> buildList {
+            if (tripId.isBlank()) add("trip_id")
+            if (bookingToken.isBlank()) add("booking_token")
+            if (deviceKey.isBlank()) add("device_key")
+        }
+        AppVariant.Krb -> if (operatorToken.isBlank()) listOf("token operator") else emptyList()
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -150,7 +162,7 @@ fun ActivationScreen(onActivated: () -> Unit) {
             ) { Text("Pindai QR Aktivasi") }
 
             if (error != null) {
-                SectionCard(title = "Aktivasi ditolak") {
+                SectionCard(title = "QR ditolak") {
                     Text(
                         error ?: "",
                         style = MaterialTheme.typography.bodySmall,
@@ -248,10 +260,25 @@ fun ActivationScreen(onActivated: () -> Unit) {
             }
 
             Button(
-                enabled = !busy,
+                enabled = !busy && missing.isEmpty(),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { activate() },
             ) { Text(if (busy) "Mengaktifkan…" else "Aktifkan Perangkat") }
+
+            if (missing.isNotEmpty()) {
+                Note("Lengkapi ${missing.joinToString(", ")} sebelum aktivasi.")
+            }
+
+            if (activationError != null) {
+                SectionCard(title = "Aktivasi gagal") {
+                    Text(
+                        activationError ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Note("Periksa API base URL dan pastikan ponsel bisa menjangkau server (mis. adb reverse tcp:8001 tcp:8001).")
+                }
+            }
 
             OutlinedButton(
                 modifier = Modifier.fillMaxWidth(),
