@@ -14,6 +14,7 @@ import id.geoforcecare.ffi.TrustStore
 import id.geoforcecare.ffi.alertCompactRef
 import id.geoforcecare.ffi.deriveTripKey
 import id.geoforcecare.ffi.reassembleEwsPayload
+import id.geoforcecare.ffi.verifyCustodyReceipt
 import id.geoforcecare.ffi.verifyDeviceChain
 import id.geoforcecare.ffi.verifySignedAlert
 import id.geoforcecare.mesh.BeaconEncoder
@@ -391,20 +392,30 @@ class GfcRepository(context: Context) {
     /** Certificate JSON issued at activation; required for `/sync` and uploads. */
     fun certificateJson(): String? = prefs.getString(KEY_CERT, null)
 
-    /** Uploads one signed bundle and returns a receipt identifier for the store. */
+    /**
+     * Uploads one signed bundle and returns a receipt identifier for the store.
+     *
+     * The bundle counts as delivered only when the server's Ed25519 receipt
+     * verifies against the key from `/sync` and names this device and this exact
+     * batch (CLAUDE.md §6.3). Anything less keeps the bundle for a later retry.
+     */
     suspend fun apiUpload(
         certJson: String,
         batchSeq: Long,
         records: ByteArray,
         signature: ByteArray,
+        batchDigest: ByteArray,
     ): Result<String> = withContext(Dispatchers.IO) {
+        val signerKey = Hex.decode(prefs.getString(KEY_SIGNER_KEY, null).orEmpty())
+            ?.takeIf { it.size == 32 }
+            ?: return@withContext Result.failure(
+                IllegalStateException("Kunci tanda terima server belum ada; sinkronkan dulu, bundel tidak dihapus"),
+            )
         api.uploadBundle(certJson, batchSeq, records, signature).mapCatching { result ->
-            val root = result.merkleRootHex?.takeIf { it.isNotBlank() }
-                ?: error("Server tidak mengembalikan merkle_root; bundel tidak dihapus")
-            if ((result.accepted ?: 0) <= 0) {
-                error("Server menerima 0 rekaman; bundel tidak dihapus")
-            }
-            "receipt-$root"
+            val receipt = runCatching {
+                verifyCustodyReceipt(result.receiptJson, signerKey, identity.deviceId(), batchDigest)
+            }.getOrElse { error("Tanda terima server tidak sah (${it.message}); bundel tidak dihapus") }
+            "receipt-${Hex.encode(receipt.merkleRoot)}"
         }
     }
 

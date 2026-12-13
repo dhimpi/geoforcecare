@@ -64,7 +64,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.retry()
         }
 
-        val result = repository.apiUpload(cert, batchSeq, raw, signature)
+        val result = repository.apiUpload(cert, batchSeq, raw, signature, digest)
         return result.fold(
             onSuccess = { receipt ->
                 repository.bundles.markUploaded(uploadable, receipt)

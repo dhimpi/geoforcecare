@@ -5,6 +5,7 @@
 use std::sync::{Arc, RwLock};
 
 use gfc_ledger::ingest::compute_bundle_digest;
+use gfc_ledger::receipt::CustodyReceipt;
 use gfc_protocol as proto;
 use gfc_trust::TrustError;
 use gfc_trust::alert::{AlertMode, EWS_COMPACT_PAYLOAD_LEN, SignedAlert, verify_ews_payload};
@@ -656,6 +657,60 @@ pub fn alert_compact_ref(signed_alert_json: String) -> Result<Vec<u8>, GfcError>
     Ok(alert.ews_compact_header()?.alert_ref.to_vec())
 }
 
+/// Isi tanda terima *custody transfer* yang sudah lolos verifikasi di perangkat.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VerifiedReceipt {
+    /// Akar Merkle 32 byte dari `observation_id` yang diterima server.
+    pub merkle_root: Vec<u8>,
+    /// Jumlah rekaman yang diterima server.
+    pub accepted_count: u32,
+    /// Jumlah rekaman yang ditolak (tercatat di server, tidak perlu dikirim ulang).
+    pub rejected_count: u32,
+    /// Waktu server saat tanda terima ditandatangani (unix detik).
+    pub server_time: u64,
+}
+
+/// Memverifikasi `CustodyReceipt` dari `POST /api/v1/gfc/bundles` sebelum ponsel
+/// menghapus bundelnya (CLAUDE.md §6.3): tanda tangan Ed25519 server harus sah,
+/// dan tanda terima harus untuk perangkat ini dan batch yang persis sama
+/// (`batch_digest` = keluaran [`bundle_signing_payload`] yang ditandatangani relay).
+///
+/// `server_public_key` adalah `signer_public_key_hex` dari `/sync`.
+///
+/// # Errors
+/// `invalid_json`, `invalid_length`, `bad_signature`, atau `receipt_mismatch`
+/// bila tanda terima sah tetapi untuk perangkat atau batch lain.
+#[uniffi::export]
+pub fn verify_custody_receipt(
+    receipt_json: String,
+    server_public_key: Vec<u8>,
+    relay_device_id: Vec<u8>,
+    batch_digest: Vec<u8>,
+) -> Result<VerifiedReceipt, GfcError> {
+    let receipt: CustodyReceipt =
+        serde_json::from_str(&receipt_json).map_err(|err| GfcError::InvalidInput {
+            code: "invalid_json".to_owned(),
+            detail: format!("invalid receipt_json: {err}"),
+        })?;
+    let server_key: [u8; ED25519_KEY_LEN] = fixed(&server_public_key)?;
+    let device_id: [u8; 16] = fixed(&relay_device_id)?;
+    let digest: [u8; 32] = fixed(&batch_digest)?;
+
+    receipt.verify(&server_key)?;
+    if receipt.relay_device_id != device_id || receipt.batch_digest != digest {
+        return Err(GfcError::Trust {
+            code: "receipt_mismatch".to_owned(),
+            detail: "receipt is for another device or batch".to_owned(),
+        });
+    }
+    Ok(VerifiedReceipt {
+        merkle_root: receipt.merkle_root.to_vec(),
+        accepted_count: receipt.accepted_count,
+        rejected_count: receipt.rejected_count,
+        server_time: receipt.server_time,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -1002,5 +1057,83 @@ mod tests {
         )
         .unwrap();
         assert_eq!(verified_digest, digest);
+    }
+
+    fn signed_receipt(server: &Ed25519Signer) -> (CustodyReceipt, [u8; 16], [u8; 32]) {
+        let device_id = [0xD1; 16];
+        let digest = [0x5A; 32];
+        let ids = [[0x01; gfc_protocol::ID_LEN], [0x02; gfc_protocol::ID_LEN]];
+        let receipt =
+            CustodyReceipt::issue(server, device_id, digest, &ids, 1, 1_797_000_000).unwrap();
+        (receipt, device_id, digest)
+    }
+
+    #[test]
+    fn custody_receipt_verifies_only_for_this_device_and_batch() {
+        let server = Ed25519Signer::from_seed([0x33; 32]).unwrap();
+        let (receipt, device_id, digest) = signed_receipt(&server);
+        let json = serde_json::to_string(&receipt).unwrap();
+        let key = server.public_key().to_vec();
+
+        let ok = verify_custody_receipt(
+            json.clone(),
+            key.clone(),
+            device_id.to_vec(),
+            digest.to_vec(),
+        )
+        .unwrap();
+        assert_eq!(ok.merkle_root, receipt.merkle_root.to_vec());
+        assert_eq!((ok.accepted_count, ok.rejected_count), (2, 1));
+        assert_eq!(ok.server_time, 1_797_000_000);
+
+        let other_batch = verify_custody_receipt(
+            json.clone(),
+            key.clone(),
+            device_id.to_vec(),
+            vec![0x5B; 32],
+        );
+        assert!(
+            matches!(other_batch, Err(GfcError::Trust { ref code, .. }) if code == "receipt_mismatch")
+        );
+        let other_device = verify_custody_receipt(json, key, vec![0xD2; 16], digest.to_vec());
+        assert!(
+            matches!(other_device, Err(GfcError::Trust { ref code, .. }) if code == "receipt_mismatch")
+        );
+    }
+
+    #[test]
+    fn custody_receipt_rejects_a_forged_or_edited_receipt() {
+        let server = Ed25519Signer::from_seed([0x33; 32]).unwrap();
+        let attacker = Ed25519Signer::from_seed([0x44; 32]).unwrap();
+        let (receipt, device_id, digest) = signed_receipt(&server);
+
+        let forged = signed_receipt(&attacker).0;
+        let result = verify_custody_receipt(
+            serde_json::to_string(&forged).unwrap(),
+            server.public_key().to_vec(),
+            device_id.to_vec(),
+            digest.to_vec(),
+        );
+        assert!(matches!(result, Err(GfcError::Trust { ref code, .. }) if code == "bad_signature"));
+
+        let mut edited = receipt;
+        edited.accepted_count += 1;
+        let result = verify_custody_receipt(
+            serde_json::to_string(&edited).unwrap(),
+            server.public_key().to_vec(),
+            device_id.to_vec(),
+            digest.to_vec(),
+        );
+        assert!(matches!(result, Err(GfcError::Trust { ref code, .. }) if code == "bad_signature"));
+
+        let bad_json = verify_custody_receipt(
+            "{}".to_owned(),
+            server.public_key().to_vec(),
+            device_id.to_vec(),
+            digest.to_vec(),
+        );
+        assert!(
+            matches!(bad_json, Err(GfcError::InvalidInput { ref code, .. }) if code == "invalid_json")
+        );
     }
 }
