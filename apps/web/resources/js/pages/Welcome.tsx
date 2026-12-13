@@ -5,8 +5,8 @@ import { Head } from '@inertiajs/react';
 // these URLs: the fallback must always reference a build that contains the
 // current Android fixes.
 const FALLBACK_APK_URLS = {
-    hiker: 'https://github.com/dhimpi/geoforcecare/releases/download/v0.3.0/geoforcecare-hiker-0.3.0-debug.apk',
-    krb_resident: 'https://github.com/dhimpi/geoforcecare/releases/download/v0.3.0/geoforcecare-krb-0.3.0-debug.apk',
+    hiker: 'https://github.com/dhimpi/geoforcecare/releases/download/v0.3.1/geoforcecare-hiker-0.3.1-debug.apk',
+    krb_resident: 'https://github.com/dhimpi/geoforcecare/releases/download/v0.3.1/geoforcecare-krb-0.3.1-debug.apk',
 } as const;
 const APK_URLS: Record<'hiker' | 'krb_resident', string> = {
     hiker: import.meta.env.VITE_APK_HIKER_URL || FALLBACK_APK_URLS.hiker,
