@@ -1,6 +1,14 @@
 # Isu: fixture `ffi_cross_lang_v1.json` berubah setiap test
 
-**Status:** terbuka, tidak diperbaiki (di luar scope PR endpoint LIVE).
+**Status:** selesai (dicek 2026-12-13 pada `master` `15126f3`).
+
+Usulan 1 dan 2 sudah diterapkan di `crates/gfc-ffi/tests/cross_lang_vectors.rs`:
+test `ffi_cross_language_vectors_verify_read_only` hanya membaca dan memverifikasi
+fixture, sedangkan pembangkitnya (`generate_cross_language_ffi_vectors`) diberi
+`#[ignore]` dan hanya jalan bila dipanggil eksplisit dengan `--ignored`. Setelah
+`cargo test --workspace` (177 lulus, 2 diabaikan), `git status` tidak menunjukkan
+perubahan pada `ffi_cross_lang_v1.json`. Usulan 3 (kunci P-256 dari seed tetap)
+tidak diperlukan lagi karena fixture tidak ditulis ulang saat test.
 
 ## Gejala
 

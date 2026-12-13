@@ -12,6 +12,7 @@ Status: Diusulkan · Diterima · Digantikan oleh ADR-xxxx.
 | [0005](0005-ews-compact-payload.md) | Payload EWS ringkas 77 byte: header 13 byte + tanda tangan Ed25519 | Diterima |
 | [0006](0006-batas-keamanan-sprint.md) | Batas keamanan yang diterima selama sprint (cek relay-jauh, STH, kunci dari env, token operator tunggal) | Diterima |
 | [0007](0007-dashboard-operator-dan-dua-apk.md) | Satu dashboard operator BPBD/Basecamp, dua APK, tanpa RBAC selama lomba | Diterima |
+| [0008](0008-dependensi-sim-dan-ffi.md) | Pengecualian aturan dependensi §4.1 untuk `gfc-sim` dan `gfc-ffi` | Diterima |
 
 ## Pertanyaan terbuka (CLAUDE.md §17) — jawaban dicatat sebagai ADR baru
 

@@ -27,7 +27,18 @@ uji fungsi, bukan metrik kinerja.
 | `just sim scenario=marapi-2023` | 75 pendaki × 4 langkah = 300 rekaman, 300 diterima, headcount zona sintetis 75 orang (orang, bukan observasi) |
 | `… --inject-forged` | 1 beacon dengan MAC rusak ditolak (`bad_mac`) |
 | `… --inject-replay` | 1 beacon yang diputar ulang di bundel yang sama ditolak (`replay`) |
-| `… --inject-relay-far` | **Belum benar:** observasi pertama pendaki #1 yang diteruskan dari ~22 km justru diterima, lalu 3 observasi aslinya ditolak `implausible` (kecepatan) dan headcount menjadi 74. Ledger belum punya titik jalur untuk cek jarak (`NoopTrailLocator`); batas sprint di ADR-0006 (temuan #5). Jangan didemokan sebagai penolakan. |
+| `… --inject-relay-far` | 1 beacon asli yang dilaporkan relay dari ~22 km ditolak (`implausible`); 3 beacon berikutnya dari pendaki yang sama tetap diterima, headcount tetap 75 |
+| `… --inject-forged --inject-replay --inject-relay-far` | 301 rekaman, 298 diterima, 3 ditolak (masing-masing 1 `bad_mac`, `replay`, `implausible`) pada pendaki #1, #2, #3; headcount 75 |
+
+Serangan yang aktif dikenakan ke pendaki berbeda secara berurutan (palsu, replay, relay-jauh), dan
+simulator menolak berjalan bila jumlah pendaki lebih sedikit dari jumlah serangan, supaya tiap
+serangan ditolak dengan alasannya sendiri. Keluaran teks mencetak rincian per alasan dan pendaki
+yang dikenai tiap serangan.
+
+Cek relay-jauh di simulator memakai **jalur sintetis** milik simulator (`SimTrail`: titik yang
+diklaim tiap beacon, sebagai pengganti graf jalur OSM yang belum dimuat). Endpoint ingest server
+(`apps/web`) belum punya graf jalur dan masih memakai `NoopTrailLocator`, jadi di server relay-jauh
+**belum** ditolak (ADR-0006, temuan #5). Demo T2 untuk relay-jauh harus menyebut bahwa ini simulator.
 
 ## Metrik yang dilaporkan
 

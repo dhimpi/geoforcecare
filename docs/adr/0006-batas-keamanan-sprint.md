@@ -38,6 +38,16 @@ Ketiganya diterima sebagai batas yang **dicatat**, bukan diklaim:
    pesan galat tidak pernah memuat nilainya, dan `.env` tidak pernah di-commit
    (gitleaks pada seluruh riwayat).
 
+## Pembaruan 2026-12-13: relay-jauh di simulator
+
+`gfc-sim` kini memberi ledger jalur sintetis (`SimTrail`, titik yang diklaim tiap beacon),
+sehingga `--inject-relay-far` benar-benar ditolak sebagai `implausible` dan beacon asli
+berikutnya tetap diterima (test `each_attack_is_rejected_for_its_own_reason_and_spares_real_beacons`).
+Sebelumnya rekaman dari ~22 km diterima dan justru 3 beacon asli pendaki yang sama ditolak
+karena kecepatannya tampak mustahil. Endpoint ingest server tetap memakai `NoopTrailLocator`
+sampai graf jalur OSM dimuat, jadi temuan #5 untuk server **masih terbuka**: demo T2 boleh
+menunjukkan penolakan relay-jauh hanya sebagai hasil simulator.
+
 ## Konsekuensi dan langkah lanjut
 
 - Cek jarak: ganti `NoopTrailLocator` dengan lokasi dari graf jalur (atau kawah
