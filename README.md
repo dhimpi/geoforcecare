@@ -42,15 +42,16 @@ Peran dalam kerangka Early Warnings for All (4 pilar):
 |---|---|
 | Protokol beacon 13 byte: pseudonim berotasi 15 menit, payload terenkripsi, MAC 40 bit | ✅ `crates/gfc-protocol` |
 | Rekaman observasi relay 27 byte + ID deterministik (unggahan idempoten) | ✅ `crates/gfc-protocol` |
-| Binding Android (UniFFI → Kotlin) untuk protokol | ✅ `crates/gfc-ffi` (aplikasi Android: Hari 2) |
+| Binding Android (UniFFI → Kotlin) untuk protokol | ✅ `crates/gfc-ffi` |
 | Kontrak gRPC inti ↔ layanan ML + klien/servernya | ✅ kerangka (`proto/`, `gfc-rpc`, `ml/`) |
 | Adapter MAGMA: guard login 1×/jam, token 0600 dipakai ulang, daftar putih 43 endpoint resmi, jeda ≥ 1 s; poller jadwal ADR-0004, cache single-flight, `Attributed<T>`, deteksi perubahan status/letusan/laporan khusus | ✅ `crates/gfc-magma`, dipakai `apps/web` (`GET /api/v1/gfc/live/status`) |
-| Akar kepercayaan Ed25519, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert` | ⏳ Hari 1 |
-| Ledger: ingest bundel, verifikasi, dedup, tanda terima Merkle | ⏳ Hari 2 |
-| Cek keterpaparan rute saat booking, headcount per zona | ⏳ Hari 2 |
-| Mesh Android: advertise/scan BLE, GATT, DTN spray-and-wait | ⏳ Hari 2 |
-| Halaman Live / Posko / Booking / Audit / Evaluasi / Simulasi | ⏳ Hari 3 |
-| Simulator & replay sintetis Marapi 75 pendaki | ⏳ Hari 3 |
+| Akar kepercayaan Ed25519, sertifikat perangkat, pencabutan, log transparansi, `SignedAlert` | ✅ `crates/gfc-trust`, dipakai `apps/web` |
+| Ledger: ingest bundel, verifikasi, dedup, tanda terima Merkle | ✅ `crates/gfc-ledger` + endpoint ingest `apps/web`; cek relay-jauh dan replay lintas bundel belum aktif ([ADR-0006](docs/adr/0006-batas-keamanan-sprint.md)) |
+| Cek keterpaparan rute saat booking, headcount per zona | ✅ `crates/gfc-exposure` + `POST /api/v1/gfc/booking/check` dan `/headcount`; teks rekomendasi tanpa pola jelas ditandai "perlu verifikasi manual" |
+| Mesh Android: advertise/scan BLE, GATT, DTN spray-and-wait | ⏳ sebagian: beacon BLE, penyimpanan bundel DTN, aktivasi, sync, dan unggah diuji di emulator; BLE/GATT antar-ponsel fisik belum diuji |
+| Halaman Live / Posko / Booking / Audit / Evaluasi / Simulasi | ✅ `apps/web/resources/js/pages/` |
+| Simulator & replay sintetis Marapi 75 pendaki | ✅ sebagian `crates/gfc-sim`: 75 pendaki, zona sintetis 3 km dari titik MAGMA, headcount per orang, injeksi beacon palsu dan replay; peringatan dan respons belum disimulasikan ([hasil](scenarios/marapi-2023/README.md)) |
+| Prakiraan baterai Chronos-2 (fine-tune `rafiqalhaa/chronos2-battery-mesh`) lewat gRPC | ✅ `ml/src/gfc_ml/battery/` + `POST /api/v1/gfc/battery/forecast`; galat prakiraan [BELUM DIUKUR] |
 
 ## Cara memakai API MAGMA
 
@@ -166,8 +167,9 @@ dijalankan secara lokal; yang belum diuji atau belum diukur ditandai eksplisit.
 **Belum selesai / belum diukur**
 
 - BLE/GATT antar-perangkat fisik belum diuji; konsumsi daya per mode masih **[BELUM DIUKUR]**.
-- Modul `ml/` masih kerangka (server gRPC dan paket kosong); model baterai, posisi, dan respons
-  belum diimplementasikan.
+- Modul `ml/`: prakiraan baterai Chronos-2 melayani `ForecastBattery` (dipakai
+  `/api/v1/gfc/battery/forecast`); posisi, perjumpaan, respons, dan anomali masih kerangka (RPC
+  `UNIMPLEMENTED`). Galat prakiraan baterai masih **[BELUM DIUKUR]**.
 - `just demo` belum tersedia; demo lokal masih dijalankan manual (backend + situs + emulator).
 - iOS, satelit/LoRa, dan TabPFN/Prithvi tetap di luar scope sprint ini.
 
