@@ -63,11 +63,11 @@ fun StatusScreen() {
         KeyValue("Peer terdeteksi", mesh.peersSeen.toString())
         KeyValue("Bundel diterima", mesh.bundlesReceived.toString())
         if (repository.isHiker) {
-            KeyValue("Codec beacon", if (mesh.encoderReady) "Siap" else "Belum aktif")
+            KeyValue("Codec beacon", if (repository.isEncoderReady()) "Siap" else "Belum aktif")
         }
         KeyValue("Rasio radio", "%.0f%%".format(mesh.mode.radioRatio * 100))
 
-        if (repository.isHiker && !mesh.encoderReady && !trust.revoked) {
+        if (repository.isHiker && !repository.isEncoderReady() && !trust.revoked) {
             Note(mesh.lastError ?: repository.encoderReason().ifEmpty { "Kunci perjalanan belum ada." })
         }
         if (!repository.isHiker) {
