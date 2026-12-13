@@ -4,6 +4,7 @@ mod console;
 pub mod events;
 pub mod http;
 pub mod listeners;
+pub mod ml_battery;
 pub mod models;
 pub mod repositories;
 pub mod routes;

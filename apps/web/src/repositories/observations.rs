@@ -10,6 +10,52 @@ use laravel::db::{self, FromRow};
 
 use super::mode_str;
 
+/// Compact observation sample used to reconstruct a trip's battery trajectory.
+#[derive(Debug, Clone, FromRow)]
+pub struct TripBatteryRow {
+    pub rx_time: i64,
+    pub rssi: i16,
+    pub status_bits: i16,
+}
+
+/// Loads one battery sample per beacon for `(trip_id, mode)`, oldest first.
+///
+/// A beacon heard by several relays is stored once per relay (each relay is extra
+/// evidence of position, CLAUDE.md §6.3), but it is a single moment of the hiker's
+/// battery. So the history keeps one row per `beacon_id`, the earliest reception,
+/// and `limit` applies after that, so duplicates cannot crowd out older samples.
+/// Rows without decoded `status_bits` are skipped: the relay's own `flags` are not
+/// the beacon's status and must not be read as a battery level.
+pub async fn load_trip_battery_history(
+    trip_id: &[u8; 16],
+    mode: OperationalMode,
+    limit: i64,
+) -> laravel::Result<Vec<TripBatteryRow>> {
+    let trip_bytes = trip_id.as_slice();
+    let mode = mode_str(mode);
+    let clamped_limit = limit.clamp(1, 512);
+    let mut rows = db::query!(
+        r#"
+        SELECT rx_time, rssi, status_bits
+        FROM (
+            SELECT DISTINCT ON (beacon_id) rx_time, rssi, status_bits
+            FROM presence_observations
+            WHERE trip_id = {trip_bytes}
+              AND mode = {mode}
+              AND verified = TRUE
+              AND status_bits IS NOT NULL
+            ORDER BY beacon_id, rx_time ASC
+        ) AS per_beacon
+        ORDER BY rx_time DESC
+        LIMIT {clamped_limit}
+        "#
+    )
+    .select_as::<TripBatteryRow>()
+    .await?;
+    rows.reverse();
+    Ok(rows)
+}
+
 /// Writes one ingested bundle. Returns the number of observation rows actually
 /// inserted (re-uploads insert nothing thanks to `ON CONFLICT (packet_id)`).
 pub async fn persist_bundle(

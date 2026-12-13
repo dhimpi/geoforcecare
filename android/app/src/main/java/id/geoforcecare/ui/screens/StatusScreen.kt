@@ -25,18 +25,29 @@ import id.geoforcecare.ui.SectionCard
 
 /**
  * Live view of the local node. Status data from MAGMA is intentionally absent:
- * the phone has no MAGMA credential and must never talk to PVMBG directly, so the
- * card says so instead of showing a placeholder level.
+ * the phone has no MAGMA credential and must never talk to PVMBG directly.
  */
 @Composable
 fun StatusScreen() {
     val context = LocalContext.current
-    val mesh by MeshController.status.collectAsStateWithLifecycle()
-    val trip by GfcRepository.get().trip.collectAsStateWithLifecycle()
     val repository = remember { GfcRepository.get() }
+    val mesh by MeshController.status.collectAsStateWithLifecycle()
+    val trip by repository.trip.collectAsStateWithLifecycle()
+    val trust by repository.trust.collectAsStateWithLifecycle()
+    val sync by repository.sync.collectAsStateWithLifecycle()
+
+    if (trust.revoked) {
+        SectionCard(title = "Sertifikat dicabut", subtitle = "Fitur pemancar dan relay dimatikan") {
+            Text(
+                "Server menyatakan perangkat ini dicabut. Hubungi petugas untuk aktivasi ulang; data lokal tetap tersimpan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
 
     SectionCard(
-        title = "Node mesh",
+        title = if (repository.isHiker) "Node mesh pendaki" else "Node relay masyarakat KRB",
         subtitle = if (mesh.running) "Aktif · ${mesh.mode.label}" else "Tidak aktif",
         trailing = {
             if (mesh.running) {
@@ -46,26 +57,51 @@ fun StatusScreen() {
             }
         },
     ) {
-        KeyValue("Beacon terkirim", mesh.beaconsAdvertised.toString())
+        if (repository.isHiker) {
+            KeyValue("Beacon terkirim", mesh.beaconsAdvertised.toString())
+        }
         KeyValue("Peer terdeteksi", mesh.peersSeen.toString())
         KeyValue("Bundel diterima", mesh.bundlesReceived.toString())
-        KeyValue("Codec beacon", if (mesh.encoderReady) "Siap" else "Belum aktif")
+        if (repository.isHiker) {
+            KeyValue("Codec beacon", if (mesh.encoderReady) "Siap" else "Belum aktif")
+        }
         KeyValue("Rasio radio", "%.0f%%".format(mesh.mode.radioRatio * 100))
 
-        if (!mesh.encoderReady) {
+        if (repository.isHiker && !mesh.encoderReady && !trust.revoked) {
             Note(mesh.lastError ?: repository.encoderReason().ifEmpty { "Kunci perjalanan belum ada." })
+        }
+        if (!repository.isHiker) {
+            Note("Varian ini tidak memancarkan beacon perjalanan. Ia menerima EWS 77 byte dan menyimpan rekaman 27 byte dari ponsel pendaki untuk diunggah saat ada internet.")
         }
     }
 
-    SectionCard(title = "Perjalanan", subtitle = trip?.mountainName ?: "Belum diaktivasi") {
-        val current = trip
-        if (current == null) {
-            Note("Aktivasi perangkat diperlukan sebelum beacon bisa dipancarkan. Buka tab Perjalanan.")
-        } else {
-            KeyValue("Segmen", "${current.segNo} · offset ${current.offset}")
-            KeyValue("Bergerak", if (current.moving) "Ya" else "Tidak")
-            KeyValue("Baterai", "${current.batteryPercent}%")
-            KeyValue("SOS", if (current.sos) "Aktif" else "Tidak")
+    SectionCard(title = "Kepercayaan perangkat", subtitle = repository.variant.label) {
+        KeyValue("Akar kepercayaan", if (trust.rootLoaded) "Tersimpan" else "Belum dimuat")
+        KeyValue("Rantai sertifikat", if (trust.chainValid) "Valid" else "Belum valid")
+        KeyValue("Wilayah", trust.regionId ?: "—")
+        KeyValue("Seq revokasi", trust.revocationSeq?.toString() ?: "—")
+        KeyValue("Sertifikat", if (trust.revoked) "Dicabut" else "Aktif")
+        KeyValue("Sinkron terakhir", sync.lastSyncAt.takeIf { it > 0 }?.let { "$it (epoch)" } ?: "—")
+        if (sync.error != null) {
+            Note("Sinkronisasi: ${sync.error}")
+        }
+    }
+
+    if (repository.isHiker) {
+        SectionCard(title = "Perjalanan", subtitle = trip?.mountainName ?: "Belum diaktivasi") {
+            val current = trip
+            if (current == null) {
+                Note("Aktivasi perangkat diperlukan sebelum beacon bisa dipancarkan.")
+            } else {
+                KeyValue("Segmen", "${current.segNo} · offset ${current.offset}")
+                KeyValue("Bergerak", if (current.moving) "Ya" else "Tidak")
+                KeyValue("Baterai", "${current.batteryPercent}%")
+                KeyValue("SOS", if (current.sos) "Aktif" else "Tidak")
+            }
+        }
+    } else {
+        SectionCard(title = "Relay data", subtitle = "Data mule untuk rekaman pendaki") {
+            Note("Rekaman 27 byte dari ponsel pendaki disimpan di antrean lokal dan diunggah ke /api/v1/gfc/bundles saat koneksi tersedia. Bundel hanya dihapus setelah menerima receipt.")
         }
     }
 

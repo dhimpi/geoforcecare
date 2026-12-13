@@ -218,18 +218,52 @@ pub async fn audit(anchors: Inject<TrustAnchors>) -> Page {
     )
 }
 
-pub async fn posko() -> Page {
-    inertia::render("Posko/Index", ())
+pub async fn posko(hub: Inject<MagmaHub>) -> Page {
+    let (mode, volcanoes) = console_snapshot(hub.clone()).await;
+    inertia::render(
+        "Posko/Index",
+        props! {
+            mode => mode,
+            volcanoes => volcanoes,
+        },
+    )
 }
 
-pub async fn booking() -> Page {
-    inertia::render("Booking/Index", ())
+pub async fn booking(hub: Inject<MagmaHub>) -> Page {
+    let (mode, volcanoes) = console_snapshot(hub.clone()).await;
+    inertia::render(
+        "Booking/Index",
+        props! {
+            mode => mode,
+            volcanoes => volcanoes,
+        },
+    )
 }
 
-pub async fn evaluasi() -> Page {
-    inertia::render("Evaluasi/Index", ())
+/// Mode and volcano rows for the console pages that do not read MAGMA directly.
+/// The data comes from the same MagmaHub snapshot as `/live`, so the pages never
+/// invent a mountain or a mode.
+async fn console_snapshot(hub: Inject<MagmaHub>) -> (String, Vec<Value>) {
+    let (_status, Json(body)) = live_status::index(hub).await;
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("SIMULASI")
+        .to_owned();
+    let volcanoes = body
+        .get("volcanoes")
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().map(volcano_props).collect())
+        .unwrap_or_default();
+    (mode, volcanoes)
 }
 
-pub async fn simulasi() -> Page {
-    inertia::render("Simulasi/Index", ())
+pub async fn evaluasi(anchors: Inject<TrustAnchors>) -> Page {
+    let mode = mode_str(anchors.operating_mode);
+    inertia::render("Evaluasi/Index", props! { mode => mode })
+}
+
+pub async fn simulasi(anchors: Inject<TrustAnchors>) -> Page {
+    let mode = mode_str(anchors.operating_mode);
+    inertia::render("Simulasi/Index", props! { mode => mode })
 }

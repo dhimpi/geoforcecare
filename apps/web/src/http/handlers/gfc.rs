@@ -17,6 +17,7 @@ use gfc_ledger::ingest::{BundleUpload, NoopTrailLocator, PresenceLedger, TripInd
 use gfc_magma::overview::overview;
 use gfc_magma::{DataMode, MagmaHub, SIMULATION_SOURCE};
 use gfc_protocol::{derive_trip_keys, epoch_of, reassemble_ews_fragments, split_ews_payload};
+use gfc_rpc::pb::{BatteryPoint, BatteryRequest};
 use gfc_trust::alert::{AlertMode, SignedAlert, UnsignedAlert};
 use gfc_trust::cert::{DeviceCert, ED25519_KEY_LEN};
 use gfc_trust::revocation::RevocationList;
@@ -28,7 +29,12 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::config::ml::MlGateway;
 use crate::config::services::{DEVICE_CERT_TTL_SECS, TrustAnchors};
+use crate::ml_battery::{
+    DEFAULT_HORIZON_MINUTES, MAX_HORIZON_MINUTES, STEP_MINUTES, forecast_battery_or_fallback, ml_health_status,
+    observation_to_battery_point, resolve_duty_mode_code,
+};
 use crate::repositories::{alerts, audits, devices, mode_str, observations, transparency, trips, zones};
 
 const MAX_WAYPOINTS: usize = 1000;
@@ -948,7 +954,6 @@ pub async fn issue_alert(anchors: Inject<TrustAnchors>, hub: Inject<MagmaHub>, r
             Ok(value) => value.unwrap_or(0),
             Err(_) => -1,
         };
-
     let fragments_hex: Vec<String> = ews_fragments.iter().map(|f| encode_hex(f)).collect();
     let alert_ref = ews_payload[5..13].to_vec();
 
@@ -1597,6 +1602,178 @@ pub async fn publish_revocation(anchors: Inject<TrustAnchors>, request: Request)
     ok_json(json!({
         "ok": true,
         "revocation": list,
+    }))
+}
+
+#[laravel::input]
+#[derive(Debug)]
+pub struct BatteryPointInput {
+    pub t_unix: i64,
+    pub level_pct: f32,
+    pub duty_mode: Option<i32>,
+    pub duty_mode_name: Option<String>,
+    pub temp_c: Option<f32>,
+    pub rssi_dbm: Option<f32>,
+}
+
+#[laravel::input]
+#[derive(Debug)]
+pub struct BatteryForecastHttpRequest {
+    pub trip_id: Option<String>,
+    pub mode: Option<String>,
+    pub history: Option<Vec<BatteryPointInput>>,
+    pub planned_duty_modes: Option<Vec<i32>>,
+    pub planned_duty_mode_names: Option<Vec<String>>,
+    pub horizon_minutes: Option<i32>,
+}
+
+/// Public: reports whether the ML service answers and which models it loaded.
+/// The socket path and raw error text stay in the server log (finding: internal
+/// details must not reach clients).
+pub async fn ml_health(ml: Inject<MlGateway>) -> ApiResponse {
+    let status = ml_health_status(&ml).await;
+    if let Some(error) = status.error.as_deref() {
+        tracing::warn!(status = %status.status, error = %error, "ML health check did not succeed");
+    }
+    ok_json(json!({
+        "ok": true,
+        "available": status.available,
+        "status": status.status,
+        "models": status.models,
+    }))
+}
+
+/// Battery forecast. A forecast from `history` the client sends itself is public.
+/// Reading a trip's history from the ledger (`trip_id` without `history`) is posko
+/// data, so it needs the admin token.
+pub async fn forecast_battery(anchors: Inject<TrustAnchors>, ml: Inject<MlGateway>, request: Request) -> ApiResponse {
+    let payload: BatteryForecastHttpRequest = match request.json() {
+        Ok(payload) => payload,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error.to_string()),
+    };
+    let mode = match resolve_mode(payload.mode.as_deref()) {
+        Ok(mode) => mode,
+        Err(message) => return err_json(StatusCode::BAD_REQUEST, message),
+    };
+
+    let trip_label = payload
+        .trip_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or("anonymous-trip")
+        .to_owned();
+
+    let mut history_points = Vec::new();
+    if let Some(raw_history) = payload.history.as_ref().filter(|items| !items.is_empty()) {
+        if raw_history.len() > 512 {
+            return err_json(StatusCode::BAD_REQUEST, "history cannot exceed 512 points");
+        }
+        for item in raw_history {
+            if item.t_unix < 0 || !item.level_pct.is_finite() {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "each battery point requires non-negative t_unix and finite level_pct",
+                );
+            }
+            if let Some(temp_c) = item.temp_c
+                && !temp_c.is_finite()
+            {
+                return err_json(StatusCode::BAD_REQUEST, "temp_c must be finite");
+            }
+            if let Some(rssi_dbm) = item.rssi_dbm
+                && !rssi_dbm.is_finite()
+            {
+                return err_json(StatusCode::BAD_REQUEST, "rssi_dbm must be finite");
+            }
+            let Some(duty_mode) = resolve_duty_mode_code(item.duty_mode, item.duty_mode_name.as_deref()) else {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "each battery point requires a valid duty_mode (0..5) or duty_mode_name",
+                );
+            };
+            history_points.push(BatteryPoint {
+                t_unix: item.t_unix,
+                level_pct: item.level_pct.clamp(0.0, 100.0),
+                duty_mode,
+                temp_c: item.temp_c,
+                rssi_dbm: item.rssi_dbm,
+            });
+        }
+    } else if let Some(raw_trip) = payload.trip_id.as_deref() {
+        if let Err(response) = admin_authorized(&request, anchors.admin_token.as_deref()) {
+            return response;
+        }
+        let Some(trip_bytes) = decode_hex(raw_trip) else {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                "trip_id must be 32 hex chars when history is omitted",
+            );
+        };
+        let Ok(trip_id) = <[u8; 16]>::try_from(trip_bytes.as_slice()) else {
+            return err_json(StatusCode::BAD_REQUEST, "trip_id must be 16 bytes (32 hex chars)");
+        };
+        let rows = match observations::load_trip_battery_history(&trip_id, mode, 512).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::error!(error = %error, "loading battery history failed");
+                return err_json(StatusCode::INTERNAL_SERVER_ERROR, "battery history is unavailable");
+            }
+        };
+        if rows.is_empty() {
+            return err_json(
+                StatusCode::NOT_FOUND,
+                "no verified battery observations found for trip in this mode",
+            );
+        }
+        history_points.extend(
+            rows.into_iter()
+                .map(|row| observation_to_battery_point(row.rx_time, row.rssi, row.status_bits)),
+        );
+    } else {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "provide either history points or a persisted hex trip_id",
+        );
+    }
+
+    let mut planned_duty_modes = Vec::new();
+    if let Some(codes) = payload.planned_duty_modes.as_ref() {
+        for &code in codes {
+            let Some(valid) = resolve_duty_mode_code(Some(code), None) else {
+                return err_json(StatusCode::BAD_REQUEST, "planned_duty_modes values must be 0..5");
+            };
+            planned_duty_modes.push(valid);
+        }
+    } else if let Some(names) = payload.planned_duty_mode_names.as_ref() {
+        for name in names {
+            let Some(valid) = resolve_duty_mode_code(None, Some(name)) else {
+                return err_json(
+                    StatusCode::BAD_REQUEST,
+                    "planned_duty_mode_names must be Camp, Trek, Burst, Siaga, Cadangan, or Gateway",
+                );
+            };
+            planned_duty_modes.push(valid);
+        }
+    }
+
+    let horizon_minutes = payload
+        .horizon_minutes
+        .unwrap_or(DEFAULT_HORIZON_MINUTES)
+        .clamp(STEP_MINUTES, MAX_HORIZON_MINUTES);
+
+    let req = BatteryRequest {
+        trip_id: trip_label,
+        history: history_points,
+        planned_duty_modes,
+        horizon_minutes,
+    };
+
+    let forecast = forecast_battery_or_fallback(&ml, req).await;
+    ok_json(json!({
+        "ok": true,
+        "mode": mode,
+        "forecast": forecast,
     }))
 }
 

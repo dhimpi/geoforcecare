@@ -110,3 +110,27 @@ export type AuditLog = {
     rejection_counts: Record<string, Record<string, number>>;
     server_time: number;
 };
+
+/**
+ * `POST /api/v1/gfc/headcount` as the backend returns it. Counts come from
+ * `presence_current` for the requested mode; there are no synthetic hikers.
+ * `waypoints` is still required by the shared request shape, but the headcount
+ * handler does not read it.
+ */
+export type Headcount = {
+    ok: boolean;
+    zone_id: string;
+    mode: Mode;
+    total_inside: number;
+    sos_count: number;
+    stationary_count: number;
+    off_trail_count: number;
+    recommendation_text: string;
+    needs_manual_verification: boolean;
+    attribution: {
+        volcano_code?: string;
+        source?: string;
+        watermark?: string;
+        synthetic_zone?: boolean;
+    };
+};

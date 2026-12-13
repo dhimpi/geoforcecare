@@ -1,7 +1,9 @@
-import { Link, Head, usePage } from '@inertiajs/react';
+import { Link, Head, usePage, router } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import Icon, { type IconName } from '../components/Icon';
+import OperatorPanel from '../components/OperatorPanel';
 import ModeWatermark from '../components/ModeWatermark';
 import type { Mode, SharedProps } from '../types';
 
@@ -22,6 +24,32 @@ const LIVE_NAV: NavItem[] = [
 
 const DEMO_NAV: NavItem[] = [{ href: '/simulasi', label: 'Simulasi', hint: 'Skenario sintetis', icon: 'simulasi' }];
 
+type Unit = 'BPBD' | 'Basecamp Pendakian';
+
+/**
+ * The two units share one shell but not one workspace. BPBD runs command and
+ * response (MAGMA status, headcount, EWS, audit, revocation); Basecamp runs
+ * trip registration and hiker operations (booking, device QR, headcount).
+ * Both still read the same ledger and mode from the server.
+ */
+const UNIT_PROFILES: Record<
+    Unit,
+    { home: string; nav: string[]; panelTab: 'perangkat' | 'peringatan' | 'pencabutan'; blurb: string }
+> = {
+    BPBD: {
+        home: '/live',
+        nav: ['/live', '/posko', '/audit', '/evaluasi', '/simulasi'],
+        panelTab: 'peringatan',
+        blurb: 'Komando & respons: status MAGMA, headcount, EWS, audit, pencabutan.',
+    },
+    'Basecamp Pendakian': {
+        home: '/booking',
+        nav: ['/booking', '/posko', '/live', '/simulasi'],
+        panelTab: 'perangkat',
+        blurb: 'Registrasi & operasi pendaki: booking, QR perangkat, headcount jalur.',
+    },
+};
+
 type Props = {
     title: string;
     description: string;
@@ -29,12 +57,40 @@ type Props = {
     children: ReactNode;
 };
 
-export default function AppLayout({ title, description, mode = 'LIVE', children }: Props) {
-    const { url } = usePage<SharedProps>();
+export default function AppLayout({ title, description, mode, children }: Props) {
+    const { url, props } = usePage<SharedProps & { mode?: Mode }>();
     const current = url.split('?')[0] ?? url;
+    // Every console page renders the server's operating mode. The page prop wins
+    // when present; otherwise the mode shared by the route is used, never a
+    // hard-coded LIVE.
+    const activeMode: Mode = mode ?? props.mode ?? 'SIMULASI';
+    const [operatorUnit, setOperatorUnit] = useState<Unit>(() =>
+        typeof window !== 'undefined' && window.localStorage.getItem('gfc_unit') === 'basecamp'
+            ? 'Basecamp Pendakian'
+            : 'BPBD',
+    );
+    const [panelOpen, setPanelOpen] = useState(false);
+
+    useEffect(() => {
+        window.localStorage.setItem('gfc_unit', operatorUnit === 'Basecamp Pendakian' ? 'basecamp' : 'bpbd');
+    }, [operatorUnit]);
+
+    const profile = UNIT_PROFILES[operatorUnit];
+    const liveNav = LIVE_NAV.filter((item) => profile.nav.includes(item.href));
+    const demoNav = DEMO_NAV.filter((item) => profile.nav.includes(item.href));
+
+    const switchUnit = (next: Unit) => {
+        setOperatorUnit(next);
+        const target = UNIT_PROFILES[next];
+        // A unit switch changes the workspace: move to its home when the current
+        // page is not part of that unit's nav.
+        if (!target.nav.includes(current)) {
+            router.visit(target.home);
+        }
+    };
 
     return (
-        <div className="min-h-screen bg-[#f5f7f6] text-slate-900">
+        <div className="gfc-dark min-h-screen bg-[#0B1120] text-slate-100">
             <Head title={`${title} | GeoForceCare`} />
             <div className="flex min-h-screen">
                 <aside className="hidden w-[248px] shrink-0 flex-col border-r border-slate-200/80 bg-white lg:flex">
@@ -48,26 +104,32 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
 
                     <nav aria-label="Navigasi utama" className="flex-1 overflow-y-auto px-3 py-5">
                         <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                            Mode LIVE
+                            Ruang kerja
                         </p>
                         <div className="space-y-1">
-                            {LIVE_NAV.map((item) => (
+                            {liveNav.map((item) => (
                                 <NavLink active={current === item.href} item={item} key={item.href} />
                             ))}
                         </div>
 
-                        <p className="mb-3 mt-8 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                            Demo
-                        </p>
-                        <div className="space-y-1">
-                            {DEMO_NAV.map((item) => (
-                                <NavLink active={current === item.href} item={item} key={item.href} />
-                            ))}
-                        </div>
+                        {demoNav.length > 0 && (
+                            <>
+                                <p className="mb-3 mt-8 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                                    Demo
+                                </p>
+                                <div className="space-y-1">
+                                    {demoNav.map((item) => (
+                                        <NavLink active={current === item.href} item={item} key={item.href} />
+                                    ))}
+                                </div>
+                            </>
+                        )}
                     </nav>
 
                     <div className="border-t border-slate-100 px-6 py-4 text-[10px] leading-4 text-slate-400">
                         <p className="font-semibold text-slate-500">GeoForceCare v0.1</p>
+                        <p className="mt-1 font-semibold text-slate-500">Unit: {operatorUnit}</p>
+                        <p className="mt-1">{profile.blurb}</p>
                         <p className="mt-1">Lingkungan demo. Bukan kanal peringatan resmi PVMBG.</p>
                     </div>
                 </aside>
@@ -86,21 +148,42 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                             <div className="min-w-0">
                                 <p className="text-[11px] text-slate-400">
                                     GeoForceCare <span className="px-1">/</span>{' '}
-                                    {mode === 'SIMULASI' ? 'Demonstrasi' : 'Pemantauan'}
+                                    {activeMode === 'SIMULASI' ? 'Demonstrasi' : 'Pemantauan'}
                                 </p>
                                 <h1 className="mt-0.5 truncate text-sm font-bold tracking-tight">{title}</h1>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
-                            <ModeBadge mode={mode} />
+                        <div className="flex flex-wrap items-center justify-end gap-2.5">
+                            <ModeBadge mode={activeMode} />
+                            <label className="flex items-center gap-1.5">
+                                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                                    Unit
+                                </span>
+                                <span className="sr-only">Unit operator</span>
+                                <select
+                                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-bold text-slate-600 outline-none focus:border-emerald-300"
+                                    onChange={(event) => switchUnit(event.target.value as Unit)}
+                                    value={operatorUnit}
+                                >
+                                    <option value="BPBD">BPBD</option>
+                                    <option value="Basecamp Pendakian">Basecamp Pendakian</option>
+                                </select>
+                            </label>
+                            <button
+                                className="rounded-full bg-emerald-800 px-3 py-1.5 text-[10px] font-bold text-white transition hover:bg-emerald-700"
+                                onClick={() => setPanelOpen(true)}
+                                type="button"
+                            >
+                                Panel Operator
+                            </button>
                             <span className="hidden h-8 w-px bg-slate-200 sm:block" />
                             <span className="hidden text-right sm:block">
                                 <span className="block text-[11px] font-semibold text-slate-700">
-                                    {mode === 'SIMULASI' ? 'Skenario sintetis' : 'Posko pemantauan'}
+                                    {activeMode === 'SIMULASI' ? 'Skenario sintetis' : 'Posko pemantauan'}
                                 </span>
                                 <span className="mt-0.5 block text-[10px] text-slate-400">
-                                    {mode === 'SIMULASI'
+                                    {activeMode === 'SIMULASI'
                                         ? 'Tidak membaca data LIVE'
                                         : 'Data resmi ditampilkan apa adanya'}
                                 </span>
@@ -112,7 +195,7 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                         aria-label="Navigasi utama (layar kecil)"
                         className="flex gap-1 overflow-x-auto border-b border-slate-200/80 bg-white px-3 py-2 lg:hidden"
                     >
-                        {[...LIVE_NAV, ...DEMO_NAV].map((item) => (
+                        {[...liveNav, ...demoNav].map((item) => (
                             <Link
                                 aria-current={current === item.href ? 'page' : undefined}
                                 className={`shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
@@ -128,7 +211,7 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                         ))}
                     </nav>
 
-                    {mode === 'SIMULASI' && (
+                    {activeMode === 'SIMULASI' && (
                         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[11px] font-semibold text-amber-900 sm:px-6 xl:px-8">
                             Mode SIMULASI — seluruh data pada layar ini sintetis dan tidak pernah dibaca oleh mode LIVE.
                         </div>
@@ -155,7 +238,14 @@ export default function AppLayout({ title, description, mode = 'LIVE', children 
                 </div>
             </div>
 
-            {mode === 'SIMULASI' && <ModeWatermark />}
+            <OperatorPanel
+                mode={activeMode}
+                onClose={() => setPanelOpen(false)}
+                open={panelOpen}
+                unit={operatorUnit}
+            />
+
+            {activeMode === 'SIMULASI' && <ModeWatermark />}
         </div>
     );
 }

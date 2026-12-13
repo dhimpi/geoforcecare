@@ -18,11 +18,38 @@ service Ml {
   rpc DetectResponses(ResponseRequest) returns (ResponseResult);
 }
 
-message BatteryPoint { int64 t_unix = 1; float level_pct = 2; int32 duty_mode = 3; }
-message BatteryRequest { string trip_id = 1; repeated BatteryPoint history = 2;
-                         repeated int32 planned_duty_modes = 3; int32 horizon_minutes = 4; }
-message BatteryForecast { repeated float p10 = 1; repeated float p50 = 2; repeated float p90 = 3;
-                          int64 empty_eta_unix_p50 = 4; string model = 5; }
+enum DutyMode {
+  DUTY_MODE_CAMP = 0;
+  DUTY_MODE_TREK = 1;
+  DUTY_MODE_BURST = 2;
+  DUTY_MODE_SIAGA = 3;
+  DUTY_MODE_CADANGAN = 4;
+  DUTY_MODE_GATEWAY = 5;
+}
+
+message BatteryPoint {
+  int64 t_unix = 1;
+  float level_pct = 2;
+  int32 duty_mode = 3;
+  optional float temp_c = 4;
+  optional float rssi_dbm = 5;
+}
+message BatteryRequest {
+  string trip_id = 1;
+  repeated BatteryPoint history = 2;
+  repeated int32 planned_duty_modes = 3;
+  int32 horizon_minutes = 4;
+}
+message BatteryForecast {
+  repeated float p10 = 1;
+  repeated float p50 = 2;
+  repeated float p90 = 3;
+  int64 empty_eta_unix_p50 = 4;
+  string model = 5;
+  int32 step_minutes = 6;
+  optional int64 empty_eta_unix_p10 = 7;
+  optional int64 empty_eta_unix_p90 = 8;
+}
 
 message Observation { string trip_id = 1; int64 t_unix = 2; int32 seg_no = 3; int32 offset = 4;
                       double rx_lat = 5; double rx_lon = 6; bool off_trail = 7; }

@@ -13,6 +13,8 @@ pub fn configure() -> ApplicationBuilder {
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("GFC_MAGMA_LIVE", "false"),
+            ("GFC_ML_SOCKET", "/tmp/gfc-ml-test-disabled.sock"),
+            ("GFC_ML_TIMEOUT_MS", "200"),
             ("GFC_ADMIN_TOKEN", "test-admin-token"),
             (
                 "GFC_ROOT_SEED",

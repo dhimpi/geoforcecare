@@ -76,3 +76,99 @@
     opacity: 1;
     transform: translateX(-50%) translateY(0);
 }
+
+/* ------------------------------------------------------------------ */
+/* Operator dashboard theme                                            */
+/* Deep midnight navy + electric sky blue + modern teal. Utilities are */
+/* re-mapped under `.gfc-dark` so the page markup stays unchanged.      */
+/* ------------------------------------------------------------------ */
+
+.gfc-dark {
+    color-scheme: dark;
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+.gfc-dark h1,
+.gfc-dark h2,
+.gfc-dark h3,
+.gfc-dark .font-display {
+    font-family: 'Space Grotesk', 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+.gfc-dark .font-mono,
+.gfc-dark pre,
+.gfc-dark code {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.gfc-dark .bg-white { background-color: #0f172a; }
+.gfc-dark .bg-white\/90 { background-color: rgb(15 23 42 / 0.92); }
+.gfc-dark .bg-slate-50 { background-color: #0b1424; }
+.gfc-dark .bg-slate-100 { background-color: #16233a; }
+.gfc-dark .bg-slate-200 { background-color: #1e2d44; }
+.gfc-dark .bg-slate-300 { background-color: #273449; }
+.gfc-dark .bg-slate-950\/60 { background-color: rgb(2 6 23 / 0.72); }
+.gfc-dark .bg-emerald-50 { background-color: rgb(45 212 191 / 0.12); }
+.gfc-dark .bg-emerald-100 { background-color: rgb(45 212 191 / 0.18); }
+.gfc-dark .bg-emerald-800 { background-color: #0f766e; }
+.gfc-dark .bg-emerald-700:hover { background-color: #0d9488; }
+.gfc-dark .bg-sky-50 { background-color: rgb(56 189 248 / 0.12); }
+.gfc-dark .bg-amber-50,
+.gfc-dark .bg-amber-50\/60,
+.gfc-dark .bg-amber-50\/95 { background-color: rgb(245 158 11 / 0.12); }
+.gfc-dark .bg-rose-50\/60 { background-color: rgb(244 63 94 / 0.12); }
+
+.gfc-dark .border-slate-100 { border-color: #16233a; }
+.gfc-dark .border-slate-200,
+.gfc-dark .border-slate-200\/60,
+.gfc-dark .border-slate-200\/70,
+.gfc-dark .border-slate-200\/80 { border-color: #1e293b; }
+.gfc-dark .border-slate-300 { border-color: #273449; }
+.gfc-dark .border-emerald-200 { border-color: rgb(45 212 191 / 0.35); }
+.gfc-dark .border-amber-200,
+.gfc-dark .border-amber-200\/70 { border-color: rgb(245 158 11 / 0.3); }
+.gfc-dark .border-rose-200\/70 { border-color: rgb(244 63 94 / 0.3); }
+
+.gfc-dark .text-slate-900,
+.gfc-dark .text-slate-800 { color: #e2e8f0; }
+.gfc-dark .text-slate-700 { color: #cbd5e1; }
+.gfc-dark .text-slate-600,
+.gfc-dark .text-slate-500 { color: #94a3b8; }
+.gfc-dark .text-slate-400 { color: #64748b; }
+.gfc-dark .text-slate-300 { color: #475569; }
+.gfc-dark .text-emerald-600,
+.gfc-dark .text-emerald-700,
+.gfc-dark .text-emerald-800,
+.gfc-dark .text-emerald-900 { color: #2dd4bf; }
+.gfc-dark .text-sky-800 { color: #38bdf8; }
+.gfc-dark .text-amber-800,
+.gfc-dark .text-amber-900 { color: #fcd34d; }
+.gfc-dark .text-rose-800,
+.gfc-dark .text-rose-900 { color: #fda4af; }
+
+.gfc-dark input,
+.gfc-dark select,
+.gfc-dark textarea {
+    background-color: #0b1424;
+    border-color: #1e293b;
+    color: #e2e8f0;
+}
+
+.gfc-dark input::placeholder,
+.gfc-dark textarea::placeholder { color: #475569; }
+.gfc-dark option { background-color: #0f172a; color: #e2e8f0; }
+.gfc-dark select:disabled,
+.gfc-dark input:disabled { background-color: #0b1424; color: #475569; }
+
+.gfc-dark .shadow-sm,
+.gfc-dark .shadow-lg,
+.gfc-dark .shadow-xl,
+.gfc-dark .shadow-2xl { box-shadow: 0 18px 48px -24px rgb(2 6 23 / 0.9); }
+
+.gfc-dark .text-amber-900\/80 { color: #fcd34d; }
+.gfc-dark .text-rose-900\/80 { color: #fda4af; }
+.gfc-dark .border-amber-200\/70 { border-color: rgb(245 158 11 / 0.3); }
+
+.gfc-dark .bg-slate-50\/70 { background-color: #0b1424; }
+.gfc-dark .bg-amber-50\/70 { background-color: rgb(245 158 11 / 0.12); }
+.gfc-dark .bg-white\/70 { background-color: rgb(15 23 42 / 0.7); }

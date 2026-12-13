@@ -84,9 +84,10 @@ export default function SimulasiIndex() {
                         <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Cara jalan</p>
                         <p className="mt-2 text-[10px] leading-4 text-slate-500">
                             <span className="font-mono">just sim scenario=marapi-2023</span> menjalankan{' '}
-                            <span className="font-mono">gfc-sim</span> dan mengirim bundel ke endpoint ingest dengan{' '}
-                            <span className="font-mono">mode=SIMULASI</span>. Hasil pengukuran muncul di halaman
-                            Evaluasi, bukan di halaman Live.
+                            <span className="font-mono">gfc-sim</span>: bundel pendaki sintetis diverifikasi di ledger
+                            dalam memori, lalu ringkasannya (diterima/ditolak, headcount zona sintetis) dicetak di
+                            terminal dengan <span className="font-mono">mode=SIMULASI</span>. Hasilnya belum dikirim ke
+                            server ini dan tidak pernah tampil di halaman Live.
                         </p>
                     </section>
                 </aside>

@@ -13,7 +13,11 @@ import android.util.Log
  * in the foreground (CLAUDE.md §3), which is why the scan always runs inside
  * [MeshService] with a foreground notification.
  */
-class BleScanner(context: Context, private val onBeacon: (address: String, packet: ByteArray) -> Unit) {
+class BleScanner(
+    context: Context,
+    private val onBeacon: (address: String, packet: ByteArray) -> Unit,
+    private val onEwsFragment: (address: String, payload: ByteArray) -> Unit = { _, _ -> },
+) {
     private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
     private var scanning = false
 
@@ -41,8 +45,10 @@ class BleScanner(context: Context, private val onBeacon: (address: String, packe
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val payload = result.scanRecord?.getManufacturerSpecificData(BleAdvertiser.COMPANY_ID) ?: return
-            if (payload.size != BleAdvertiser.BEACON_BYTES) return
-            onBeacon(result.device.address, payload)
+            when (payload.size) {
+                BleAdvertiser.BEACON_BYTES -> onBeacon(result.device.address, payload)
+                BleAdvertiser.EWS_FRAGMENT_BYTES -> onEwsFragment(result.device.address, payload)
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {

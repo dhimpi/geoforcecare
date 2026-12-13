@@ -5,6 +5,15 @@ memancarkan beacon 13 byte lewat BLE, menyimpan bundel untuk DTN, dan mengunggah
 bundel ke server saat ada jaringan. Semua kriptografi beacon berasal dari
 `crates/gfc-protocol` lewat UniFFI (`crates/gfc-ffi`), tidak ditulis ulang di Kotlin.
 
+## Dua varian APK
+
+| Varian | applicationId | Fitur |
+|---|---|---|
+| **Pendaki** (`hiker`) | `id.geoforcecare.hiker` | QR aktivasi perjalanan, beacon 13 byte, pindai beacon sekitar, unggah bundel, terima EWS |
+| **Masyarakat KRB** (`krb_resident`) | `id.geoforcecare.krb` | QR aktivasi warga (tanpa `trip_id`), **tanpa** beacon perjalanan, penerima EWS via `/sync` dan fragmen BLE, relay bundel 27 byte |
+
+QR dari dashboard membawa `kind`; aplikasi menolak QR milik varian lain. Kunci ECDSA P-256 dibuat di Android Keystore saat aktivasi, dan `device_key`/`booking_token` (hiker) atau token operator (KRB) tidak pernah disimpan di QR.
+
 iOS **di luar cakupan lomba** dan tidak dibuat.
 
 ## Prasyarat
@@ -19,10 +28,12 @@ iOS **di luar cakupan lomba** dan tidak dibuat.
 # 1. pustaka native + binding Kotlin (dari root repo)
 just android-lib        # -> android/app/src/main/jniLibs + app/src/main/java/id/geoforcecare/ffi
 
-# 2. aplikasi
+# 2. aplikasi (dua varian terpisah)
 cd android
-./gradlew :app:assembleDebug
-./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleHikerDebug :app:assembleKrbDebug
+# app/build/outputs/apk/hiker/debug/app-hiker-debug.apk
+# app/build/outputs/apk/krb/debug/app-krb-debug.apk
+./gradlew :app:testHikerDebugUnitTest
 ```
 
 `local.properties` tidak di-commit; isi `sdk.dir` bila `ANDROID_HOME` belum diset.
@@ -42,16 +53,18 @@ cd android
 
 | Bagian | Status |
 |---|---|
-| APK debug | ✅ terbangun 12 Des 2026 (19,2 MB, `app/build/outputs/apk/debug/app-debug.apk`); 17 unit test lulus |
-| Beacon 13 byte dari `gfc-protocol` (encode, pseudonym, epoch) | ✅ lewat UniFFI, pustaka native dibangun untuk arm64-v8a/armeabi-v7a/x86_64 |
-| Advertise BLE + scan dengan filter company id 0xFFFF | ✅ kode siap; **belum diuji di ponsel** (tidak ada perangkat/emulator di mesin build) |
-| GATT summary read + bundle write | ✅ kerangka; pertukaran penuh (client, chunking) belum |
-| DTN store, TTL, prioritas, Bloom, spray-and-wait | ✅ unit test |
-| Unggah bertanda tangan + tanda terima | ✅ worker; endpoint server `/api/v1/bundles` belum ada |
-| Verifikasi `SignedAlert` | ❌ `gfc-trust` belum diekspos ke UniFFI — semua peringatan ditolak (fail-closed) |
-| Posisi dari GPS + graf jalur | ❌ belum; segmen diisi manual untuk pengujian |
-| Ukuran daya ≤3%/jam mode Trek | ❌ **belum diukur**; rasio radio di UI bukan angka daya |
-| Test vector `vectors.json` lewat UniFFI | ⏳ test instrumented sudah ditulis; butuh perangkat/emulator (`just android-vectors`) |
+| Dua varian APK debug | *Terbangun 13 Des 2026: `app-hiker-debug.apk` 25.110.889 B dan `app-krb-debug.apk` 25.110.895 B; keduanya terpasang dan aktivasi lewat backend lokal di emulator |
+| QR aktivasi | *Parser payload v1 + pemindai ZXing; validasi `kind` menolak QR varian lain; aktivasi manual (tanpa kamera) diuji di emulator. Pemindaian kamera belum diuji di ponsel fisik |
+| Beacon 13 byte dari `gfc-protocol` | *lewat UniFFI; advertisement berjalan di emulator (`Beacon terkirim` bertambah). Uji antar-ponsel fisik belum |
+| Advertise BLE + scan 0xFFFF | *hiker advertise beacon 13 byte, KRB advertise fragmen EWS (index + 11 byte); scan menerima keduanya |
+| Sinkronisasi + TrustStore | *tanda tangan perangkat, rantai sertifikat (`verifyDeviceChain`) valid, revokasi diterapkan, alert Ed25519 terverifikasi |
+| EWS 77 byte | *7x11 dirakit via `reassembleEwsPayload`; `alert_ref` dicocokkan dengan `SignedAlert` terverifikasi. Catatan: server menandatangani EWS dengan kunci receipt, sedangkan `verifyEwsPayloadFfi` memverifikasi dengan kunci wilayah, jadi aplikasi memakai kecocokan ref |
+| Unggah bundel + receipt | *`bundleSigningPayload` (FFI) + ECDSA; bundel hanya dihapus bila `merkle_root` ada dan `accepted_count > 0` |
+| GATT summary read + bundle write | *server GATT ada; pertukaran klien penuh (chunking, spray-and-wait lintas perangkat) belum |
+| DTN store, TTL, prioritas, Bloom | *unit test |
+| Posisi dari GPS + graf jalur | *belum; segmen diisi manual untuk pengujian |
+| Ukuran daya <=3%/jam mode Trek | *belum diukur; rasio radio di UI bukan angka daya |
+| Test vector `vectors.json` lewat UniFFI | *test instrumented tersedia; butuh perangkat/emulator (`just android-vectors`) |
 
 ## Aturan wajib
 

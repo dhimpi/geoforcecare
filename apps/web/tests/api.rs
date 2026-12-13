@@ -14,6 +14,7 @@ mod support;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gfc_exposure::OperationalMode;
 use gfc_ledger::ingest::compute_bundle_digest;
 use gfc_protocol::{BeaconFields, ObservationRecord, derive_trip_keys, encode, epoch_of, minute_of};
 use gfc_trust::cert::{DeviceCert, P256TestSigner};
@@ -1170,4 +1171,145 @@ async fn krb_resident_activates_without_trip_and_syncs_ews(app: Application) {
         Some(32),
         "resident relay receives a 32-byte Merkle root: {receipt}"
     );
+}
+
+#[laravel::test]
+async fn battery_forecast_loads_observations_and_isolates_modes(app: Application) {
+    register_trip(&app, TRIP_ID, Some("LIVE")).await;
+    let relay = P256TestSigner::generate().expect("p256 key");
+    let cert = activate_device(&app, TRIP_ID, DEVICE_ID, &relay).await;
+    let raw = build_record(TRIP_ID, now_secs());
+    ingest_bundle(&app, &cert, &relay, 1, &raw).await;
+
+    let health = app.get("/api/v1/gfc/ml/health").await;
+    health.assert_status(200);
+    let health_json = health.json();
+    assert_eq!(health_json["ok"], json!(true), "{health_json}");
+    // Internal details (socket path, raw errors) stay in the server log.
+    assert!(health_json.get("socket").is_none(), "{health_json}");
+    assert!(health_json.get("error").is_none(), "{health_json}");
+
+    // Reading a trip's history from the ledger is posko data: admin only.
+    app.post("/api/v1/gfc/battery/forecast")
+        .json(json!({ "trip_id": hex(&TRIP_ID), "mode": "LIVE" }))
+        .await
+        .assert_status(401);
+    app.post("/api/v1/gfc/battery/forecast")
+        .header("authorization", "Bearer wrong-token")
+        .json(json!({ "trip_id": hex(&TRIP_ID), "mode": "LIVE" }))
+        .await
+        .assert_status(403);
+
+    // A forecast from history the client sends itself stays public.
+    let t0 = i64::try_from(now_secs()).expect("time fits i64") - 3_600;
+    let own = app
+        .post("/api/v1/gfc/battery/forecast")
+        .json(json!({
+            "mode": "SIMULASI",
+            "history": [
+                { "t_unix": t0, "level_pct": 80.0, "duty_mode_name": "Trek" },
+                { "t_unix": t0 + 1_800, "level_pct": 76.0, "duty_mode_name": "Trek" },
+            ],
+        }))
+        .await;
+    own.assert_status(200);
+
+    // SIMULASI query must never read LIVE observations.
+    app.post("/api/v1/gfc/battery/forecast")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "SIMULASI",
+            "planned_duty_mode_names": ["Cadangan"],
+            "horizon_minutes": 720,
+        }))
+        .await
+        .assert_status(404);
+
+    // Invalid request (missing both history and trip_id, or bad duty mode) -> 400.
+    app.post("/api/v1/gfc/battery/forecast")
+        .json(json!({ "mode": "SIMULASI" }))
+        .await
+        .assert_status(400);
+    app.post("/api/v1/gfc/battery/forecast")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "LIVE",
+            "planned_duty_modes": [99],
+        }))
+        .await
+        .assert_status(400);
+
+    let cadangan = app
+        .post("/api/v1/gfc/battery/forecast")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "LIVE",
+            "planned_duty_mode_names": ["Cadangan"],
+            "horizon_minutes": 720,
+        }))
+        .await;
+    cadangan.assert_status(200);
+    let cadangan_json = cadangan.json();
+    assert_eq!(cadangan_json["ok"], json!(true), "{cadangan_json}");
+    assert_eq!(cadangan_json["mode"], json!("LIVE"), "{cadangan_json}");
+    assert_eq!(cadangan_json["forecast"]["step_minutes"], json!(15), "{cadangan_json}");
+    let cadangan_end = cadangan_json["forecast"]["p50"]
+        .as_array()
+        .and_then(|arr| arr.last())
+        .and_then(Value::as_f64)
+        .expect("cadangan p50 curve");
+
+    let burst = app
+        .post("/api/v1/gfc/battery/forecast")
+        .header("authorization", format!("Bearer {ADMIN_TOKEN}"))
+        .json(json!({
+            "trip_id": hex(&TRIP_ID),
+            "mode": "LIVE",
+            "planned_duty_mode_names": ["Burst"],
+            "horizon_minutes": 720,
+        }))
+        .await;
+    burst.assert_status(200);
+    let burst_json = burst.json();
+    let burst_end = burst_json["forecast"]["p50"]
+        .as_array()
+        .and_then(|arr| arr.last())
+        .and_then(Value::as_f64)
+        .expect("burst p50 curve");
+    assert!(
+        cadangan_end > burst_end,
+        "Cadangan ({cadangan_end}) should preserve more battery than Burst ({burst_end})"
+    );
+}
+
+#[laravel::test]
+async fn battery_history_keeps_one_sample_per_beacon(app: Application) {
+    let app = &app;
+    register_trip(app, TRIP_ID, Some("LIVE")).await;
+    let hiker = P256TestSigner::generate().expect("p256 key");
+    let hiker_cert = activate_device(app, TRIP_ID, DEVICE_ID, &hiker).await;
+    let resident = P256TestSigner::generate().expect("p256 key");
+    let (resident_cert, _) = activate_krb_resident(app, KRB_DEVICE_ID, &resident).await;
+
+    // The same beacon heard by two relays: two ledger rows, one battery sample.
+    let now = now_secs();
+    let raw = build_record(TRIP_ID, now);
+    ingest_bundle(app, &hiker_cert, &hiker, 1, &raw).await;
+    ingest_bundle(app, &resident_cert, &resident, 1, &raw).await;
+    assert_eq!(count("presence_observations").await, 2);
+    let history = app::repositories::observations::load_trip_battery_history(&TRIP_ID, OperationalMode::Live, 512)
+        .await
+        .expect("history loads");
+    assert_eq!(history.len(), 1, "one beacon is one moment of the hiker's battery");
+
+    // A different beacon (an earlier minute) is a second sample.
+    ingest_bundle(app, &hiker_cert, &hiker, 2, &build_record(TRIP_ID, now - 120)).await;
+    let history = app::repositories::observations::load_trip_battery_history(&TRIP_ID, OperationalMode::Live, 512)
+        .await
+        .expect("history loads");
+    assert_eq!(history.len(), 2);
+    assert!(history[0].rx_time < history[1].rx_time, "oldest first");
 }

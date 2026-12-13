@@ -50,3 +50,17 @@ Ketiganya diterima sebagai batas yang **dicatat**, bukan diklaim:
   threshold 3-dari-5 (SECURITY.md lapis B).
 - Selama langkah ini belum selesai, klaim di dokumen dan demo mengikuti keputusan
   di atas.
+
+## Token operator tunggal (ditambahkan 2026-12-13)
+
+Semua aksi operator memakai satu `GFC_ADMIN_TOKEN` (ADR-0007): daftar trip dan
+QR, aktivasi warga KRB, penerbitan alert LIVE/SIMULASI, revokasi, dan riwayat
+baterai dari ledger. Aktivasi warga KRB mengharuskan operator mengetik token itu
+di ponsel warga (tidak disimpan di ponsel; hanya dikirim saat aktivasi).
+
+Diterima untuk lomba dengan pagar berikut: token dibandingkan constant-time di
+server, tidak pernah masuk QR atau log, hanya disimpan di `sessionStorage`
+dashboard, tidak boleh terlihat di rekaman video demo, dan diganti setelah demo.
+Langkah lanjut: kredensial per operator dengan cakupan terpisah (aktivasi tidak
+boleh menerbitkan alert), memakai tabel `operators` dari branch
+`dhimpi/unified-booking`.

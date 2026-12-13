@@ -14,6 +14,7 @@ gfc-exposure = { path = "../../crates/gfc-exposure" }
 gfc-ledger = { path = "../../crates/gfc-ledger" }
 gfc-magma = { path = "../../crates/gfc-magma" }
 gfc-protocol = { path = "../../crates/gfc-protocol" }
+gfc-rpc = { path = "../../crates/gfc-rpc" }
 gfc-trust = { path = "../../crates/gfc-trust" }
 laravel-rust = { version = "=0.3.0", features = ["database-postgres"] }
 mimalloc = "0.1"

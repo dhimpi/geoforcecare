@@ -23,6 +23,16 @@ class BleAdvertiser(context: Context) {
     @SuppressLint("MissingPermission")
     fun start(packet: ByteArray, onStarted: () -> Unit) {
         if (packet.size != BEACON_BYTES || running) return
+        startRaw(packet, onStarted)
+    }
+
+    /**
+     * Advertises any manufacturer payload (13-byte beacon or 12-byte indexed EWS
+     * fragment). The company id is the test id 0xFFFF.
+     */
+    @SuppressLint("MissingPermission")
+    fun startRaw(payload: ByteArray, onStarted: () -> Unit) {
+        if (payload.isEmpty() || running) return
         val advertiser = adapter?.bluetoothLeAdvertiser ?: return
 
         val settings = AdvertiseSettings.Builder()
@@ -33,7 +43,7 @@ class BleAdvertiser(context: Context) {
             .build()
 
         val data = AdvertiseData.Builder()
-            .addManufacturerData(COMPANY_ID, packet)
+            .addManufacturerData(COMPANY_ID, payload)
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
             .build()
@@ -61,6 +71,8 @@ class BleAdvertiser(context: Context) {
     companion object {
         const val COMPANY_ID = 0xFFFF
         const val BEACON_BYTES = 13
+        /** Index byte + 11-byte EWS fragment. */
+        const val EWS_FRAGMENT_BYTES = 12
         private const val TAG = "GfcAdvertise"
     }
 }

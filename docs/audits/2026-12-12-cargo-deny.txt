@@ -1,0 +1,7 @@
+warning[license-not-encountered]: license was not encountered
+   ┌─ /home/runner/work/geoforcecare/geoforcecare/deny.toml:18:4
+   │
+18 │   "BSD-2-Clause",
+   │    ━━━━━━━━━━━━ unmatched license allowance
+
+advisories ok, licenses ok

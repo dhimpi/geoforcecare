@@ -101,11 +101,7 @@ fn seed_demo(source: &FixtureSource) {
         "application/json",
         volcano_list_json().to_string(),
     );
-    source.set_body(
-        "/api/v2/volcano/var",
-        "application/json",
-        var_json().to_string(),
-    );
+    source.set_body("/api/v2/volcano/var", "application/json", var_json().to_string());
 }
 
 fn status_date_json() -> serde_json::Value {

@@ -10,7 +10,8 @@ Status: Diusulkan · Diterima · Digantikan oleh ADR-xxxx.
 | [0003](0003-api-magma.md) | API MAGMA: sumber resmi, autentikasi, kuota, konsekuensi desain | Diterima |
 | [0004](0004-pemakaian-magma.md) | Pemakaian data MAGMA: endpoint per fitur dan hubungannya dengan model | Diterima (ada butir terbuka) |
 | [0005](0005-ews-compact-payload.md) | Payload EWS ringkas 77 byte: header 13 byte + tanda tangan Ed25519 | Diterima |
-| [0006](0006-batas-keamanan-sprint.md) | Batas keamanan yang diterima selama sprint (cek relay-jauh, STH, kunci dari env) | Diterima |
+| [0006](0006-batas-keamanan-sprint.md) | Batas keamanan yang diterima selama sprint (cek relay-jauh, STH, kunci dari env, token operator tunggal) | Diterima |
+| [0007](0007-dashboard-operator-dan-dua-apk.md) | Satu dashboard operator BPBD/Basecamp, dua APK, tanpa RBAC selama lomba | Diterima |
 
 ## Pertanyaan terbuka (CLAUDE.md §17) — jawaban dicatat sebagai ADR baru
 
