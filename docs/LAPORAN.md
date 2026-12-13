@@ -4,11 +4,14 @@ Dokumen ini disusun mengikuti **PK §6.3** (dokumentasi singkat aplikasi) dan me
 bagi juri. Detail teknis yang panjang ada di dokumen lain yang ditautkan di setiap bagian.
 
 - **Nama aplikasi:** GeoForceCare (GFC)
-- **Tim:** GeoForceCare — susunan anggota sesuai formulir pendaftaran
-  | Nama | NIM | Perguruan tinggi | Peran |
-  |---|---|---|---|
-  | (isi) | (isi) | (isi) | Ketua tim |
-  | (isi) | (isi) | (isi) | Anggota |
+- **Nama tim:** DOA IBU
+- **Perguruan tinggi:** UIN Maulana Malik Ibrahim Malang
+- **Anggota:**
+  | Nama | Peran/fokus |
+  |---|---|
+  | DIMAS SETIA ADI | Backend, API, integrasi |
+  | RAFIQ ALHARIRI ANDRIANSYAH | ML, data science, simulasi |
+  | AHMAD RAMADHANI | Frontend web, aplikasi Android |
 - **Repository:** <https://github.com/dhimpi/geoforcecare>
 - **Branch penyerahan:** `master`
 - **Video demo:** belum tersedia (lihat §12)

@@ -13,7 +13,7 @@ Peserta **MAGMA API Hack 2026** (PVMBG / Badan Geologi). Status repo: **integras
 lihat [Status](#status).
 
 - **Repository:** <https://github.com/dhimpi/geoforcecare>
-- **Laporan proyek (PK §6.3):** [`docs/LAPORAN.md`](docs/LAPORAN.md)
+- **Laporan proyek (PK §6.3):** [`docs/LAPORAN.md`](docs/LAPORAN.md) — versi Word: `docs/LAPORAN.docx`
 - **Kepatuhan terhadap peraturan lomba:** [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md)
 
 ## Masalah
