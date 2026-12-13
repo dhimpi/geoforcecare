@@ -4,9 +4,15 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gfc_exposure::OperationalMode;
+use gfc_trust::alert::AlertMode;
+
 use crate::config::services::TrustAnchors;
 use crate::http::handlers::{gfc, live_status};
-use crate::repositories::mode_str;
+use crate::repositories::{alerts, mode_str, observations};
+use crate::sar_priority::{self, Responder};
 
 // Presentation layer only: these handlers read what the backend already keeps
 // (MAGMA hub, ledger, transparency log) and hand it to the Inertia pages in the
@@ -218,15 +224,74 @@ pub async fn audit(anchors: Inject<TrustAnchors>) -> Page {
     )
 }
 
-pub async fn posko(hub: Inject<MagmaHub>) -> Page {
+pub async fn posko(hub: Inject<MagmaHub>, anchors: Inject<TrustAnchors>) -> Page {
     let (mode, volcanoes) = console_snapshot(hub.clone()).await;
-    inertia::render(
-        "Posko/Index",
-        props! {
-            mode => mode,
-            volcanoes => volcanoes,
-        },
-    )
+
+    // The SAR list reads the ledger in the server's operating mode only (never
+    // the query or body). If that mode is not the one the page is labelled
+    // with, or the ledger cannot be read, the list is left out: the page then
+    // shows its "waiting" note instead of a false "no non-responder".
+    let operating_mode = anchors.operating_mode;
+    let sar = if mode == mode_str(operating_mode) {
+        posko_responders(operating_mode).await
+    } else {
+        tracing::warn!(
+            page_mode = %mode,
+            operating_mode = mode_str(operating_mode),
+            "posko: page mode differs from operating mode; SAR list omitted"
+        );
+        None
+    };
+
+    match sar {
+        Some((responders, alert_at)) => inertia::render(
+            "Posko/Index",
+            props! {
+                mode => mode,
+                volcanoes => volcanoes,
+                responders => responders,
+                alert_at => alert_at,
+                heuristic => true,
+            },
+        ),
+        None => inertia::render(
+            "Posko/Index",
+            props! {
+                mode => mode,
+                volcanoes => volcanoes,
+            },
+        ),
+    }
+}
+
+/// Non-responder list and the signing time of the latest active alert, both in
+/// one mode. `None` when the ledger could not be read.
+async fn posko_responders(mode: OperationalMode) -> Option<(Vec<Responder>, Option<u64>)> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let alert_mode = match mode {
+        OperationalMode::Live => AlertMode::Live,
+        OperationalMode::Simulasi => AlertMode::Simulasi,
+    };
+
+    let rows = match observations::current_responders(mode).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(%error, "posko: presence_current could not be read");
+            return None;
+        }
+    };
+    let alert_at = match alerts::list_active(alert_mode, None, now).await {
+        Ok(active) => active.first().map(|alert| alert.gfc_signed_at),
+        Err(error) => {
+            tracing::error!(%error, "posko: active alerts could not be read");
+            return None;
+        }
+    };
+
+    Some((sar_priority::non_responders(&rows, alert_at, now), alert_at))
 }
 
 pub async fn booking(hub: Inject<MagmaHub>) -> Page {

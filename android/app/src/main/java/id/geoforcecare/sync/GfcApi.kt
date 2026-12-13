@@ -38,7 +38,8 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
         val revocationSeq: Long?,
     )
 
-    data class UploadResult(val accepted: Int?, val merkleRootHex: String?)
+    /** The raw `receipt` object; the caller verifies it before deleting bundles. */
+    data class UploadResult(val receiptJson: String)
 
     fun activate(
         apiBaseUrl: String,
@@ -67,7 +68,7 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
             emptyMap()
         }
         val response = request("POST", "/api/v1/gfc/devices/activate", body.toString(), headers)
-            ?: return Result.failure(IllegalStateException("Server aktivasi tidak dapat dihubungi"))
+            .getOrElse { return Result.failure(it) }
         return runCatching {
             val cert = response.optJSONObject("cert")
                 ?: error(response.optString("error", "Respons aktivasi tanpa sertifikat"))
@@ -86,7 +87,7 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
             "X-GFC-Signature" to Hex.encode(signatureDer),
         )
         val response = request("GET", "/api/v1/gfc/sync", null, headers)
-            ?: return Result.failure(IllegalStateException("Server sinkronisasi tidak dapat dihubungi"))
+            .getOrElse { return Result.failure(it) }
         return runCatching {
             val regions = response.optJSONArray("regions")
             val region = regions?.optJSONObject(0)
@@ -148,13 +149,11 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
             put("relay_signature", signatureDer.toJsonArray())
         }
         val response = request("POST", "/api/v1/gfc/bundles", body.toString(), emptyMap())
-            ?: return Result.failure(IllegalStateException("Server ingest tidak dapat dihubungi"))
+            .getOrElse { return Result.failure(it) }
         return runCatching {
             val receipt = response.optJSONObject("receipt")
-            UploadResult(
-                accepted = receipt?.optInt("accepted_count"),
-                merkleRootHex = receipt?.optString("merkle_root"),
-            )
+                ?: error("Server tidak mengembalikan tanda terima; bundel tidak dihapus")
+            UploadResult(receiptJson = receipt.toString())
         }
     }
 
@@ -163,7 +162,7 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
         path: String,
         body: String?,
         headers: Map<String, String>,
-    ): JSONObject? {
+    ): Result<JSONObject> {
         val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection)
         return try {
             connection.requestMethod = method
@@ -181,14 +180,15 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (status !in 200..299) {
-                Log.w(TAG, "HTTP $status $path: ${json.optString("error")}")
-                null
+                val reason = json.optString("error").ifBlank { json.optString("message") }
+                Log.w(TAG, "HTTP $status $path: $reason")
+                Result.failure(ApiException(status, serverMessage(status, reason)))
             } else {
-                json
+                Result.success(json)
             }
         } catch (error: Exception) {
             Log.w(TAG, "Gagal $method $path: ${error.javaClass.simpleName}")
-            null
+            Result.failure(ApiException(null, "Server tidak dapat dihubungi. Periksa koneksi dan alamat server."))
         } finally {
             connection.disconnect()
         }
@@ -202,5 +202,24 @@ class GfcApi(baseUrl: String = BuildConfig.GFC_API_BASE_URL) {
 
     companion object {
         private const val TAG = "GfcApi"
+
+        /** Turns an HTTP status and the server's own `error` text into a message for people. */
+        fun serverMessage(status: Int, reason: String): String {
+            val hint = when (status) {
+                401 -> "Token booking atau token operator tidak valid."
+                403 -> "Server menolak akses untuk perangkat atau token ini."
+                404 -> "Perjalanan atau data yang diminta tidak ditemukan di server."
+                409 -> "Data ini sudah terdaftar dengan isi yang berbeda."
+                413 -> "Data terlalu besar untuk diterima server."
+                422, 400 -> "Data yang dikirim ditolak server."
+                429 -> "Terlalu banyak permintaan. Coba lagi sebentar lagi."
+                in 500..599 -> "Server sedang bermasalah. Coba lagi nanti."
+                else -> "Permintaan ditolak server."
+            }
+            return if (reason.isBlank()) "$hint (HTTP $status)" else "$hint (HTTP $status: $reason)"
+        }
     }
 }
+
+/** A failed API call: [status] is null when the server could not be reached at all. */
+class ApiException(val status: Int?, message: String) : Exception(message)

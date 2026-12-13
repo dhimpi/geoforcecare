@@ -1,0 +1,27 @@
+# Konteks build untuk deploy/docker/*.Dockerfile (akar repo).
+# Rahasia tidak boleh ikut ke konteks build, termasuk ke tahap antara.
+**/.env
+**/.env.*
+!**/.env.example
+**/*.key
+**/*.pem
+**/config.local.toml
+
+# Hasil build dan dependensi lokal (dibangun ulang di dalam image).
+**/target
+**/node_modules
+apps/web/public/build
+apps/web/public/hot
+apps/web/storage
+ml/.venv
+ml/src/gfc
+**/__pycache__
+
+# Tidak dibutuhkan server. rust-toolchain.toml meminta target Android.
+.git
+android
+data
+docs
+scenarios
+rust-toolchain.toml
+deploy/.env

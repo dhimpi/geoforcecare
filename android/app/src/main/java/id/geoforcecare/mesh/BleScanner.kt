@@ -26,13 +26,28 @@ class BleScanner(
         if (scanning) return
         val scanner = adapter?.bluetoothLeScanner ?: return
 
+        // Defaults (CALLBACK_TYPE_ALL_MATCHES, MATCH_MODE_STICKY, reportDelay 0)
+        // already match what GFC needs. Setting them explicitly breaks scanning on
+        // some OEM stacks: Huawei/EMUI rejects a ScanSettings built with
+        // setCallbackType by throwing "Need BLUETOOTH_PRIVILEGED" asynchronously
+        // after registration, so the scan silently never delivers a result.
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
-            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .build()
 
         scanning = true
-        scanner.startScan(emptyList(), settings, callback)
+        try {
+            scanner.startScan(emptyList(), settings, callback)
+        } catch (e: SecurityException) {
+            scanning = false
+            Log.w(TAG, "startScan ditolak, mencoba pengaturan bawaan", e)
+            try {
+                scanner.startScan(callback)
+                scanning = true
+            } catch (second: SecurityException) {
+                Log.w(TAG, "startScan gagal total", second)
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")

@@ -4,10 +4,10 @@
     <string name="mesh_notification_text">Beacon dan relay berjalan di latar belakang</string>
     <string name="alert_notification_channel">Peringatan resmi</string>
 
-    <string name="tab_status">Status</string>
+    <string name="tab_home">Beranda</string>
     <string name="tab_trip">Perjalanan</string>
     <string name="tab_alerts">Peringatan</string>
-    <string name="tab_bundles">Bundel</string>
+    <string name="tab_relay">Relay</string>
     <string name="tab_settings">Pengaturan</string>
 
     <string name="disclaimer">Bukan kanal peringatan resmi PVMBG. Status dan rekomendasi gunung api ditampilkan apa adanya dari MAGMA Indonesia, PVMBG.</string>

@@ -1313,3 +1313,80 @@ async fn battery_history_keeps_one_sample_per_beacon(app: Application) {
     assert_eq!(history.len(), 2);
     assert!(history[0].rx_time < history[1].rx_time, "oldest first");
 }
+
+/// Puts one `presence_current` row in place directly, so the Posko SAR list can
+/// be checked against known flags and times. The trip row must exist (FK).
+async fn put_presence(trip_id: [u8; 16], mode: &str, last_seen: i64, flags: i16) {
+    let trip = trip_id.to_vec();
+    let battery: i16 = 4;
+    db::query!(
+        r#"
+        INSERT INTO presence_current (trip_id, mode, last_seen, battery_level, flags)
+        VALUES ({trip}, {mode}, {last_seen}, {battery}, {flags})
+        "#
+    )
+    .insert()
+    .await
+    .unwrap_or_else(|error| panic!("insert presence_current: {error}"));
+}
+
+#[laravel::test]
+async fn posko_sends_an_empty_responder_list_when_nobody_qualifies(app: Application) {
+    app.get("/posko")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Posko/Index")
+        .equals("mode", "SIMULASI")
+        .has_count("responders", 0)
+        .equals("alert_at", Value::Null)
+        .equals("heuristic", true);
+}
+
+#[laravel::test]
+async fn posko_lists_non_responders_by_priority_within_one_mode(app: Application) {
+    const MOVING: i16 = 1 << 5;
+    const SOS: i16 = 1 << 6;
+    let quiet = [0xa1; 16]; // moving, last seen before the alert -> P2
+    let sos = [0xb2; 16]; // SOS -> P1
+    let fine = [0xc3; 16]; // moving, seen after the alert -> left out
+    let live_sos = [0xd4; 16]; // SOS but in LIVE -> never on a SIMULASI page
+    for trip in [quiet, sos, fine, live_sos] {
+        register_trip(&app, trip, Some("SIMULASI")).await;
+    }
+
+    issue_alert(&app, "posko-sar-alert", "SIMULASI").await;
+    let now = i64::try_from(now_secs()).unwrap_or(i64::MAX);
+    put_presence(quiet, "SIMULASI", now - 120, MOVING).await;
+    put_presence(sos, "SIMULASI", now, SOS).await;
+    put_presence(fine, "SIMULASI", now + 600, MOVING).await;
+    put_presence(live_sos, "LIVE", now, SOS).await;
+
+    let page = app.get("/posko").await;
+    page.assert_ok();
+    let page = page.assert_inertia();
+    page.component("Posko/Index")
+        .equals("mode", "SIMULASI")
+        .equals("heuristic", true)
+        .has_count("responders", 2)
+        .satisfies::<Option<u64>>("alert_at", |at| at.is_some_and(|at| at.abs_diff(now_secs()) < 120))
+        .first("responders", |first| {
+            first
+                .equals("trip_id_hex", "b2".repeat(16))
+                .equals("priority", "P1")
+                .equals("reason", "SOS aktif, Tidak bergerak")
+                .equals("sos", true)
+                .equals("battery_level", 4)
+                .etc()
+        })
+        .satisfies::<Vec<Value>>("responders", |list| {
+            let second = &list[1];
+            second["trip_id_hex"] == "a1".repeat(16)
+                && second["priority"] == "P2"
+                && second["reason"] == "Belum terlihat setelah peringatan"
+                && second["moving"] == true
+                && list
+                    .iter()
+                    .all(|r| r["trip_id_hex"] != "d4".repeat(16) && r["trip_id_hex"] != "c3".repeat(16))
+        });
+}

@@ -134,3 +134,19 @@ export type Headcount = {
         synthetic_zone?: boolean;
     };
 };
+
+/**
+ * One trip in the Posko SAR list. Rendered from server props once the backend
+ * computes the ledger heuristic; the frontend never invents a responder.
+ */
+export type Responder = {
+    trip_id_hex: string;
+    priority: 'P1' | 'P2' | 'P3';
+    reason: string;
+    last_seen: number | null;
+    /** Beacon battery level 0..7, or null when the packet carried none. */
+    battery_level: number | null;
+    sos: boolean;
+    off_trail: boolean;
+    moving: boolean;
+};
